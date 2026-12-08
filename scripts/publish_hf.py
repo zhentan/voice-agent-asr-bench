@@ -184,8 +184,7 @@ def _audit_dir_for_forbidden(root_dir: Path, repo_type: str, *, allow_parquet: b
         for dname in sorted(dirnames):
             entry_idx += 1
             dpath = dp / dname
-            rel = dpath.relative_to(root_dir).as_posix()
-            label = f"{repo_type} entry #{entry_idx}" if match_privacy_rules(rel) else rel
+            label = f"{repo_type} entry #{entry_idx}"
             if dpath.is_symlink():
                 errors.append(f"symlink is forbidden in {repo_type} directory: {label}")
             elif dname not in IGNORED_DIRS:
@@ -195,8 +194,7 @@ def _audit_dir_for_forbidden(root_dir: Path, repo_type: str, *, allow_parquet: b
         for fname in sorted(filenames):
             entry_idx += 1
             fpath = dp / fname
-            rel = fpath.relative_to(root_dir).as_posix()
-            label = f"{repo_type} entry #{entry_idx}" if match_privacy_rules(rel) else rel
+            label = f"{repo_type} entry #{entry_idx}"
             if fpath.is_symlink():
                 errors.append(f"symlink is forbidden in {repo_type} directory: {label}")
             elif fname in IGNORED_FILES:

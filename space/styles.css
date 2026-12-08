@@ -451,10 +451,10 @@ button, select { font: inherit; color: inherit; }
   align-items: center;
   justify-content: flex-start;
   gap: 3px;
-  padding: 9px 7px;
+  padding: 8px 5px;
   border: 0;
   background: transparent;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--text-muted);
   cursor: pointer;
@@ -482,7 +482,7 @@ button, select { font: inherit; color: inherit; }
 .leaderboard-table tbody tr:hover { background: var(--surface-hover); }
 
 .leaderboard-table tbody td {
-  padding: 9px 7px;
+  padding: 8px 5px;
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -574,7 +574,7 @@ tbody tr:hover .col-sticky { background: var(--surface-hover); }
 .cell-null { color: var(--text-subtle); }
 
 .cell-gpu {
-  max-width: 155px;
+  max-width: 132px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

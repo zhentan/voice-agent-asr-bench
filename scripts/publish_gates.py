@@ -49,8 +49,10 @@ _YAML_SAFE_SCALAR_RE = re.compile(r"^[A-Za-z0-9._/][A-Za-z0-9._/+-]*$")
 _YAML_RESERVED = frozenset({
     "null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE",
     "yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF",
+    "y", "Y", "n", "N",
 })
-_YAML_NUM_RE = re.compile(r"^-?(?:\d+|\d+\.\d*|\.\d+|\d+(?:\.\d*)?[eE][+-]?\d+)$")
+_YAML_NUM_RE = re.compile(r"^-?(?:\d+|\d+\.\d*|\.\d+|\d+(?:\.\d*)?[eE][+-]?\d+|0x[0-9a-fA-F]+|0o[0-7]+)$")
+_YAML_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[Tt\s].*)?$")
 
 
 def is_finite_number(value: Any) -> bool:
@@ -214,20 +216,19 @@ def parse_yaml_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, l
 
 def _format_yaml_key(key: Any) -> str:
     text = str(key)
-    if _YAML_SAFE_KEY_RE.fullmatch(text) and text not in _YAML_RESERVED and not _YAML_NUM_RE.fullmatch(text):
+    safe = _YAML_SAFE_KEY_RE.fullmatch(text) and text not in _YAML_RESERVED
+    if safe and not _YAML_NUM_RE.fullmatch(text) and not _YAML_DATE_RE.fullmatch(text):
         return text
     return json.dumps(text, ensure_ascii=False)
 
 
 def _format_yaml_scalar(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
+    if value is None: return "null"
+    if isinstance(value, bool): return "true" if value else "false"
+    if isinstance(value, (int, float)): return str(value)
     text = str(value)
-    if text and text not in _YAML_RESERVED and not _YAML_NUM_RE.fullmatch(text) and _YAML_SAFE_SCALAR_RE.fullmatch(text):
+    safe = bool(text) and text not in _YAML_RESERVED and bool(_YAML_SAFE_SCALAR_RE.fullmatch(text))
+    if safe and not _YAML_NUM_RE.fullmatch(text) and not _YAML_DATE_RE.fullmatch(text):
         return text
     return json.dumps(text, ensure_ascii=False)
 
@@ -390,6 +391,8 @@ def rewrite_and_verify_dataset_card(
     errors.extend(re_errors)
     if re_fm is not None:
         errors.extend(check_privacy_decoded(re_fm, path="README.md:frontmatter"))
+        if re_fm != updated_fm:
+            errors.append("rewritten staged Dataset Card frontmatter did not preserve expected metadata")
         re_patterns = extract_data_file_patterns(re_fm)
         if any(glob.has_magic(pat) for pat in re_patterns):
             errors.append("rewritten staged Dataset Card README.md still contains wildcard data_files")

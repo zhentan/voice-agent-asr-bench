@@ -231,12 +231,20 @@ class BenchmarkReport:
         )
 
 
+def _is_private_local_path_value(value: str) -> bool:
+    if value.startswith(("/", "~", "./", "../", "\\")) or bool(_WINDOWS_ABS_RE.match(value)):
+        return True
+    return any(pat.search(value) for _, pat in PRIVACY_PATTERNS)
+
+
 def resolve_spec_hf_repo(spec: ModelSpec) -> str:
-    """Return the effective checkpoint/repo identifier loaded for ``spec``."""
+    """Return the privacy-safe effective checkpoint/repo identifier reported for ``spec``."""
     if spec.engine == "faster-whisper":
         override = (spec.engine_args or {}).get("model_name")
         if override is not None and str(override).strip():
-            return str(override).strip()
+            override_str = str(override).strip()
+            if not _is_private_local_path_value(override_str):
+                return override_str
     return spec.hf_repo
 
 
@@ -298,6 +306,8 @@ def _clip_from_manifest_row(session_dir: Path, row: Any, line_no: int) -> Prompt
         rel_posix = wav_path.relative_to(session_dir).as_posix()
     except ValueError as err:
         raise ValueError(f"manifest.jsonl line {line_no} escapes dataset directory") from err
+    if any(part.startswith(".") for part in Path(rel_posix).parts) or wav_path.name.startswith("."):
+        raise ValueError(f"manifest.jsonl line {line_no} references hidden or staging WAV target")
     if not wav_path.is_file():
         raise ValueError(f"manifest.jsonl line {line_no} references missing WAV file")
     wav_info = _inspect_wav(wav_path)
@@ -311,10 +321,9 @@ def _clip_from_manifest_row(session_dir: Path, row: Any, line_no: int) -> Prompt
         clip_id = validate_clip_id(raw_id)
     except ValueError as err:
         raise ValueError(f"manifest.jsonl line {line_no}: {err}") from err
-    raw_terms = row.get("expected_terms")
     expected_terms = (
-        _validate_expected_terms(raw_terms, context=f"manifest.jsonl line {line_no} expected_terms")
-        if "expected_terms" in row and raw_terms is not None
+        _validate_expected_terms(row["expected_terms"], context=f"manifest.jsonl line {line_no} expected_terms")
+        if "expected_terms" in row
         else []
     )
     return PromptClip(
@@ -488,7 +497,16 @@ def _parse_yaml_block(lines: list[tuple[int, str]], start: int, min_indent: int)
             raise ValueError(f"Malformed YAML line: {cur_text!r}")
         key, rest = key.strip().strip('"').strip("'"), rest.strip()
         idx += 1
-        if rest:
+        if rest in (">", "|", ">-", "|-", ">+", "|+"):
+            block_lines: list[str] = []
+            while idx < len(lines) and lines[idx][0] > cur_indent:
+                block_lines.append(lines[idx][1])
+                idx += 1
+            joined = " ".join(block_lines) if rest.startswith(">") else "\n".join(block_lines)
+            if not rest.endswith("-") and joined:
+                joined += "\n"
+            mapping[key] = joined
+        elif rest:
             mapping[key] = _parse_yaml_scalar(rest)
         elif idx < len(lines) and lines[idx][0] > cur_indent:
             mapping[key], idx = _parse_yaml_block(lines, idx, lines[idx][0])

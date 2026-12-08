@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import ctypes
 import json
 import os
 import re
@@ -23,12 +24,15 @@ DEFAULT_SERVICE_UNIT = "openrayneo-asr-vllm.service"
 DEFAULT_ASR_VENV_BIN = Path.home() / ".local" / "share" / "openrayneo" / "asr-venv" / "bin"
 JSON_RESULT_SENTINEL = "__ASR_BENCH_JSON__"
 
-_HOME_PATH_RE = re.compile(
-    r"(?:/home/[^\s'\"]*|/Users/[^\s'\"]*|/root/[^\s'\"]*|[A-Za-z]:[/\\]Users[/\\][^\s'\"]*)"
+_QUOTED_PATH_RE = re.compile(
+    r"""(?P<q>['"])(?:(?:/(?:home|Users|root|mnt|media|tmp|var|etc)/|[A-Za-z]:[/\\]|(?<![A-Za-z0-9_])Users[/\\])[^'"\r\n]*)(?P=q)"""
 )
-_USERS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])Users[/\\][^\s'\"]*")
+_HOME_PATH_RE = re.compile(
+    r"(?:/home/|/Users/|/root/|[A-Za-z]:[/\\]Users[/\\])(?:(?!:\s)[^\r\n'\"\)\]])*"
+)
+_USERS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])Users[/\\](?:(?!:\s)[^\r\n'\"\)\]])*")
 _HOST_PATH_RE = re.compile(
-    r"(?:/(?:mnt|media|tmp|var|etc)/[^\s'\"]*|(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s'\"]*)"
+    r"(?:/(?:mnt|media|tmp|var|etc)/|(?<![A-Za-z0-9_])[A-Za-z]:\\)(?:(?!:\s)[^\r\n'\"\)\]])*"
 )
 _SECRET_RE = re.compile(
     r"(?:"
@@ -110,8 +114,9 @@ def resolve_asr_venv_bin(override: Path | str | None = None) -> Path | None:
 
 
 def sanitize_error_text(text: str, max_len: int = 400, *, tail: bool = False) -> str:
-    """Redact complete host paths and secrets on the full text BEFORE collapsing and slicing."""
-    cleaned = _HOME_PATH_RE.sub("~", str(text or ""))
+    """Redact complete host paths (including spaces) and secrets BEFORE collapsing and slicing."""
+    cleaned = _QUOTED_PATH_RE.sub(lambda m: f"{m.group('q')}<path>{m.group('q')}", str(text or ""))
+    cleaned = _HOME_PATH_RE.sub("~", cleaned)
     cleaned = _USERS_PATH_RE.sub("<path>", cleaned)
     cleaned = _HOST_PATH_RE.sub("<path>", cleaned)
     cleaned = _SECRET_RE.sub("[REDACTED]", cleaned)
@@ -401,6 +406,26 @@ def parse_worker_json(stdout: str) -> dict[str, Any]:
     raise RuntimeError("Worker subprocess did not emit a valid JSON result payload")
 
 
+def child_process_preexec() -> Callable[[], None] | None:
+    """Return a Linux ``PR_SET_PDEATHSIG(SIGTERM)`` preexec hook so detached workers die with parent."""
+    if sys.platform != "linux" or not hasattr(signal, "SIGTERM"):
+        return None
+    pr_set_pdeathsig = 1
+    sigterm = int(signal.SIGTERM)
+
+    def _set_pdeathsig() -> None:
+        try:
+            os.setsid()
+        except OSError:
+            pass
+        try:
+            ctypes.CDLL(None).prctl(pr_set_pdeathsig, sigterm, 0, 0, 0)
+        except Exception:
+            pass
+
+    return _set_pdeathsig
+
+
 def run_json_worker(
     cmd: Sequence[str],
     payload: Mapping[str, Any],
@@ -412,6 +437,8 @@ def run_json_worker(
 ) -> tuple[dict[str, Any], int | None]:
     """Run an isolated JSON-over-stdin/stdout worker subprocess with process-group cleanup."""
     serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    preexec = child_process_preexec()
+    popen_kwargs: dict[str, Any] = {"preexec_fn": preexec} if preexec is not None else {"start_new_session": True}
     with sigterm_guard():
         proc = subprocess.Popen(
             list(cmd),
@@ -420,7 +447,7 @@ def run_json_worker(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            start_new_session=True,
+            **popen_kwargs,
         )
         try:
             with VramMonitor(gpu_id=gpu_id) as monitor:

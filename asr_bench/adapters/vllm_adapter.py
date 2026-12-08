@@ -21,6 +21,7 @@ from asr_bench.adapters.base import (
     AdapterContext,
     AdapterRunResult,
     BaseAdapter,
+    child_process_preexec,
     gpu_env,
     query_gpu_vram_mib,
     resolve_asr_venv_bin,
@@ -124,6 +125,7 @@ class LoopbackHttpTranscriber:
         api_key: str | None = None,
         timeout_s: float = 60.0,
         proc: subprocess.Popen[Any] | None = None,
+        opener: urllib.request.OpenerDirector | None = None,
         verify_connection: bool | None = None,
         verify_model: bool = True,
     ) -> None:
@@ -141,6 +143,7 @@ class LoopbackHttpTranscriber:
         self._api_key = (api_key or "").strip() or None
         self.timeout_s = float(timeout_s)
         self._proc = proc
+        self._opener = opener
         self._verify_model = bool(verify_model)
         self._verify_connection = (
             bool(verify_connection)
@@ -201,10 +204,18 @@ class LoopbackHttpTranscriber:
                             f"{unauth_resp.status} to unauthenticated /v1/models"
                         )
                     if unauth_resp.will_close or conn.sock is not sock:
-                        raise RuntimeError(
-                            f"Loopback server on {self._host}:{self._port} closed connection during auth probe; "
-                            "persistent keep-alive connection required"
-                        )
+                        if unauth_resp.version == 10:
+                            conn.close()
+                            conn = http.client.HTTPConnection(self._host, self._port, timeout=self.timeout_s)
+                            conn.connect()
+                            sock = conn.sock
+                            if sock is None:
+                                raise RuntimeError(f"Failed to reconnect to {self._host}:{self._port}")
+                        else:
+                            raise RuntimeError(
+                                f"Loopback server on {self._host}:{self._port} closed connection during auth probe; "
+                                "persistent keep-alive connection required"
+                            )
 
                 self._check_proc_alive()
                 auth_headers = {"Accept": "application/json", "Connection": "keep-alive"}
@@ -228,10 +239,18 @@ class LoopbackHttpTranscriber:
                         f"vLLM server on {self._host}:{self._port} did not advertise expected model {self.model!r}"
                     )
                 if auth_resp.will_close or conn.sock is not sock:
-                    raise RuntimeError(
-                        f"Loopback server on {self._host}:{self._port} closed connection after /v1/models check; "
-                        "persistent keep-alive connection required"
-                    )
+                    if auth_resp.version == 10:
+                        conn.close()
+                        conn = http.client.HTTPConnection(self._host, self._port, timeout=self.timeout_s)
+                        conn.connect()
+                        sock = conn.sock
+                        if sock is None:
+                            raise RuntimeError(f"Failed to reconnect to {self._host}:{self._port}")
+                    else:
+                        raise RuntimeError(
+                            f"Loopback server on {self._host}:{self._port} closed connection after /v1/models check; "
+                            "persistent keep-alive connection required"
+                        )
 
             self._check_proc_alive()
             self._conn = conn
@@ -259,6 +278,28 @@ class LoopbackHttpTranscriber:
         }
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
+        if self._opener is not None:
+            self._check_proc_alive()
+            req = urllib.request.Request(self.url, data=body, method="POST", headers=headers)
+            try:
+                with self._opener.open(req, timeout=self.timeout_s) as resp:
+                    raw = resp.read()
+            except urllib.error.HTTPError as err:
+                try:
+                    with err:
+                        detail = err.read(4096).decode("utf-8", "replace").strip()
+                except (OSError, http.client.HTTPException):
+                    detail = ""
+                if 300 <= err.code < 400:
+                    raise RuntimeError(f"vLLM HTTP {err.code} (redirects refused)") from None
+                raise RuntimeError(f"vLLM HTTP {err.code}: {sanitize_error_text(detail, 240)}") from None
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
+                reason = getattr(err, "reason", None) or err
+                raise RuntimeError(f"vLLM request failed: {sanitize_error_text(str(reason), 240)}") from None
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+                raise RuntimeError("vLLM transcription response missing string 'text' field")
+            return payload["text"].strip()
 
         for attempt in range(2):
             self._check_proc_alive()
@@ -531,12 +572,16 @@ class VllmAdapter(BaseAdapter):
         log_path = Path(tmp_log.name)
         with sigterm_guard():
             t_boot = time.monotonic()
+            preexec = child_process_preexec()
+            popen_kwargs: dict[str, Any] = (
+                {"preexec_fn": preexec} if preexec is not None else {"start_new_session": True}
+            )
             proc = subprocess.Popen(
                 cmd,
                 env=gpu_env(ctx.gpu_id),
                 stdout=tmp_log,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
+                **popen_kwargs,
             )
             tmp_log.close()
             try:

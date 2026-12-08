@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -187,11 +188,14 @@ def is_cached_model_reusable(
     clips: Sequence[PromptClip],
     *,
     hardware: Mapping[str, Any] | None = None,
+    gpu_name: str | None = None,
     existing_hardware: Mapping[str, Any] | None = None,
     repeats: int,
     expected_dataset_fp: str,
 ) -> bool:
     """Verify dataset PCM fingerprint, full hardware identity, and strict config fingerprint."""
+    if hardware is None and gpu_name is not None:
+        hardware = {"gpu_name": gpu_name}
     if entry.get("status") != "ok":
         return False
     if not _clips_match_dataset(entry, clips, expected_dataset_fp):
@@ -335,7 +339,24 @@ def update_benchmark(
         log(f"All {len(skipped)} requested/enabled model(s) already evaluated; nothing to run.")
 
     spec_by_id = {spec.model_id: spec for spec in target_specs}
-    with destination_lock(res_path):
+    sync_target = Path(sync_space).expanduser().resolve() if sync_space else None
+    lock_targets = sorted({res_path, sync_target} if sync_target else {res_path}, key=str)
+    with ExitStack() as lock_stack:
+        for lock_dest in lock_targets:
+            lock_stack.enter_context(destination_lock(lock_dest))
+        current_ds_fp = compute_dataset_fingerprint(clips, dataset_dir=resolved_dir)
+        if current_ds_fp != expected_dataset_fp:
+            raise RuntimeError(
+                "Dataset audio or metadata changed mid-run; "
+                "aborting instead of mixing cached and newly measured takes"
+            )
+        if fresh_report is not None:
+            fresh_ds_fp = fresh_report.get("dataset", {}).get("dataset_fingerprint")
+            if fresh_ds_fp != expected_dataset_fp:
+                raise RuntimeError(
+                    "Dataset audio or metadata changed mid-run; "
+                    "aborting instead of mixing cached and newly measured takes"
+                )
         latest_payload = _read_existing_payload(res_path)
         if skipped:
             if latest_payload is None:
@@ -404,15 +425,9 @@ def update_benchmark(
             }
 
         written = write_results_json(res_path, merged_report)
-
-    synced_path: Path | None = None
-    if sync_space:
-        sync_target = Path(sync_space).expanduser().resolve()
-        if sync_target == written:
-            synced_path = written
-        else:
-            with destination_lock(sync_target):
-                synced_path = write_results_json(sync_target, merged_report)
+        synced_path: Path | None = None
+        if sync_target is not None:
+            synced_path = written if sync_target == written else write_results_json(sync_target, merged_report)
 
     return UpdateOutcome(
         report=merged_report,

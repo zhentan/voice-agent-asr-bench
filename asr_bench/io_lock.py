@@ -68,11 +68,10 @@ def destination_lock(path: str | Path) -> Iterator[Path]:
 
 
 def default_gpu_lock_path(gpu_id: str = "0") -> Path:
-    """Return canonical shared GPU/service lockfile path in ``XDG_RUNTIME_DIR`` or tempdir."""
-    xdg = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
-    base_dir = Path(xdg) if xdg and Path(xdg).is_dir() else Path(tempfile.gettempdir())
+    """Return canonical per-UID shared GPU/service lockfile path independent of XDG_RUNTIME_DIR."""
+    uid = os.getuid() if hasattr(os, "getuid") else 0
     safe_gpu = _UNSAFE_LOCK_CHARS_RE.sub("_", str(gpu_id).strip() or "0")
-    return base_dir / f"asr-bench-gpu-{safe_gpu}.lock"
+    return Path(tempfile.gettempdir()) / f"asr-bench-uid{uid}-gpu-{safe_gpu}.lock"
 
 
 @contextmanager

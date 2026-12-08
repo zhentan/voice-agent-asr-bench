@@ -367,12 +367,11 @@ def _commit_staged_outputs(
     output_dir: Path, stage_dir: Path, staged_rels: tuple[str, ...], retire_rels: tuple[str, ...], *, metadata_only: bool
 ) -> None:
     _validate_output_targets(output_dir, staged_rels, retire_rels, need_data_dir=not metadata_only)
-    created_out, created_data = not output_dir.exists(), not (output_dir / "data").exists()
-    backup_dir = Path(tempfile.mkdtemp(prefix=".pkg_backup_", dir=str(output_dir.parent)))
+    created_data = not (output_dir / "data").exists()
+    backup_dir = Path(tempfile.mkdtemp(prefix=".pkg_backup_", dir=str(output_dir)))
     backed_up: list[tuple[Path, Path]] = []
     placed: list[Path] = []
     try:
-        output_dir.mkdir(parents=True, exist_ok=True)
         for rel in (*staged_rels, *retire_rels):
             dest = _assert_no_symlink_under(output_dir, rel)
             if dest.exists():
@@ -393,7 +392,6 @@ def _commit_staged_outputs(
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(bkp, dest)
         if created_data: _try_rmdir_if_empty(output_dir / "data")
-        if created_out: _try_rmdir_if_empty(output_dir)
         raise
     finally:
         shutil.rmtree(backup_dir, ignore_errors=True)
@@ -531,8 +529,11 @@ def package_dataset(
     staged_rels, retire_rels = (data_rel, README_REL), ((PARQUET_SHARD_REL,) if is_metadata_only else (METADATA_JSONL_REL,))
     _validate_output_targets(output_dir, staged_rels, retire_rels, need_data_dir=not is_metadata_only)
 
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    stage_dir = Path(tempfile.mkdtemp(prefix=".pkg_stage_", dir=str(output_dir.parent)))
+    created_out = not output_dir.exists()
+    if created_out:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=".pkg_stage_", dir=str(output_dir)))
+    committed = False
     try:
         stage_data = stage_dir / data_rel
         artifact_bytes = export_jsonl_fallback(records, stage_data) if is_metadata_only else export_parquet(records, input_dir, stage_data)
@@ -542,8 +543,11 @@ def package_dataset(
         if card_errors: raise ValueError("Generated dataset card failed checks: " + "; ".join(card_errors))
         (stage_dir / README_REL).write_text(card_text, encoding="utf-8")
         _commit_staged_outputs(output_dir, stage_dir, staged_rels, retire_rels, metadata_only=is_metadata_only)
+        committed = True
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
+        if created_out and not committed:
+            _try_rmdir_if_empty(output_dir)
     summary.update({"format": chosen_format, "metadata_only": is_metadata_only, "data_file": str(output_dir / data_rel),
                     "readme": str(output_dir / README_REL), "num_bytes": artifact_bytes})
     return summary
