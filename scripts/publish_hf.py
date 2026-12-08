@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Dry-run-by-default Hugging Face Hub publisher with privacy & schema pre-flight gates."""
+"""Dry-run-by-default Hugging Face Hub publisher with privacy, staging, and schema pre-flight gates."""
 
 from __future__ import annotations
 
 import argparse
+import codecs
+import contextlib
 import json
-import re
+import os
 import shlex
 import shutil
 import sys
@@ -14,24 +16,52 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ALLOWED_ENGINES = frozenset({"vllm", "transformers", "faster-whisper", "onnx-asr", "docker-vllm"})
-FORBIDDEN_SPACE_AUDIO_EXTS = frozenset({".wav", ".pcm", ".opus", ".flac", ".mp3", ".m4a"})
-BINARY_SKIP_SCAN_EXTS = frozenset({".parquet", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2", ".pdf"})
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from publish_gates import (  # noqa: E402
+    ALLOWED_ENGINES,
+    PRIVACY_PATTERNS,
+    check_privacy_decoded,
+    extract_data_file_patterns,
+    parse_yaml_frontmatter,
+    reject_non_finite,
+    scan_text_for_secrets,
+    validate_results_schema,
+    validate_staged_parquet,
+)
+
+SPACE_ALLOWLIST: tuple[str, ...] = (
+    "README.md",
+    "index.html",
+    "styles.css",
+    "app.js",
+    "pareto.js",
+    "diff.js",
+    "data/results.json",
+)
+FORBIDDEN_AUDIO_EXTS = frozenset({".wav", ".ogg", ".flac", ".mp3", ".opus", ".pcm", ".m4a", ".aac"})
+FORBIDDEN_SPACE_EXTS = FORBIDDEN_AUDIO_EXTS | frozenset({".parquet"})
+AUDIO_OR_PARQUET_MAGIC: tuple[bytes, ...] = (b"RIFF", b"OggS", b"fLaC", b"ID3", b"PAR1")
 IGNORED_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv"})
 IGNORED_FILES = frozenset({".DS_Store", "Thumbs.db"})
-
-PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("local_home_path", re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\Users\\)")),
-    ("email_address", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
-    (
-        "hf_token",
-        re.compile(r"(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b)[A-Za-z0-9_-]{3,}"),
-    ),
-    ("github_token", re.compile(r"(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_)[A-Za-z0-9_-]{3,}")),
-    ("bearer_token", re.compile(r"\bBearer\s+\S+")),
-]
-
 REQUIRED_SPACE_FRONTMATTER = ("title", "emoji", "colorFrom", "colorTo", "sdk", "app_file", "pinned", "license")
+
+__all__ = [
+    "ALLOWED_ENGINES",
+    "PRIVACY_PATTERNS",
+    "SPACE_ALLOWLIST",
+    "StagedFile",
+    "PublishPlan",
+    "check_privacy_decoded",
+    "parse_yaml_frontmatter",
+    "scan_text_for_secrets",
+    "validate_results_schema",
+    "validate_space_staging",
+    "validate_dataset_staging",
+    "main",
+]
 
 
 @dataclass
@@ -48,295 +78,279 @@ class PublishPlan:
     root_dir: Path
     files: list[StagedFile] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    stage_dir: Path | None = None
 
     @property
     def total_bytes(self) -> int:
         return sum(f.size_bytes for f in self.files)
 
 
-def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _has_symlink_in_relpath(root_dir: Path, target: Path) -> bool:
+    if root_dir.is_symlink():
+        return True
+    try:
+        rel_parts = target.relative_to(root_dir).parts
+    except ValueError:
+        return target.is_symlink()
+    cur = root_dir
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
 
 
-def _is_opt_number(value: Any) -> bool:
-    return value is None or _is_number(value)
+def _starts_with_binary_magic(raw: bytes) -> bool:
+    return any(raw.startswith(sig) for sig in AUDIO_OR_PARQUET_MAGIC)
 
 
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def validate_results_schema(data: Any) -> list[str]:
-    """Validate a benchmark results object against SCHEMA.md section 4."""
-    errors: list[str] = []
-    if not isinstance(data, dict):
-        return ["results.json root must be a JSON object"]
-
-    if not isinstance(data.get("schema_version"), str) or not data["schema_version"].strip():
-        errors.append("missing or invalid string field: schema_version")
-    if not isinstance(data.get("generated_at"), str) or not data["generated_at"].strip():
-        errors.append("missing or invalid string field: generated_at")
-
-    dataset = data.get("dataset")
-    if not isinstance(dataset, dict):
-        errors.append("missing or invalid object: dataset")
-    else:
-        if not isinstance(dataset.get("name"), str) or not dataset["name"].strip():
-            errors.append("dataset.name must be a non-empty string")
-        if not _is_int(dataset.get("clip_count")) or dataset["clip_count"] < 0:
-            errors.append("dataset.clip_count must be a non-negative integer")
-        if not _is_number(dataset.get("total_audio_s")) or dataset["total_audio_s"] < 0:
-            errors.append("dataset.total_audio_s must be a non-negative number")
-        cats = dataset.get("categories")
-        if not isinstance(cats, list) or not all(isinstance(c, str) for c in cats):
-            errors.append("dataset.categories must be a list of strings")
-        if not isinstance(dataset.get("has_references"), bool):
-            errors.append("dataset.has_references must be a boolean")
-
-    hardware = data.get("hardware")
-    if not isinstance(hardware, dict):
-        errors.append("missing or invalid object: hardware")
-    else:
-        if hardware.get("gpu_name") is not None and not isinstance(hardware.get("gpu_name"), str):
-            errors.append("hardware.gpu_name must be string or null")
-        if not _is_opt_number(hardware.get("gpu_vram_total_mib")):
-            errors.append("hardware.gpu_vram_total_mib must be number or null")
-
-    models = data.get("models")
-    if not isinstance(models, list):
-        errors.append("missing or invalid array: models")
-        return errors
-
-    for idx, model in enumerate(models):
-        prefix = f"models[{idx}]"
-        if not isinstance(model, dict):
-            errors.append(f"{prefix} must be an object")
-            continue
-        for req_str in ("model_id", "display_name", "precision", "transcript_mode", "status"):
-            if not isinstance(model.get(req_str), str) or not model[req_str].strip():
-                errors.append(f"{prefix}.{req_str} must be a non-empty string")
-        if model.get("hf_repo") is not None and not isinstance(model.get("hf_repo"), str):
-            errors.append(f"{prefix}.hf_repo must be string or null")
-        if model.get("engine") not in ALLOWED_ENGINES:
-            errors.append(f"{prefix}.engine must be one of {sorted(ALLOWED_ENGINES)}")
-        if not _is_opt_number(model.get("peak_vram_mib")):
-            errors.append(f"{prefix}.peak_vram_mib must be number or null")
-
-        metrics = model.get("metrics")
-        if not isinstance(metrics, dict):
-            errors.append(f"{prefix}.metrics must be an object")
-        else:
-            for key in ("mer_pct", "code_switch_retention_pct", "tech_term_hit_pct", "p50_ms", "p95_ms", "mean_ms", "rtfx"):
-                if key not in metrics or not _is_opt_number(metrics[key]):
-                    errors.append(f"{prefix}.metrics.{key} must exist and be number or null")
-
-        by_cat = model.get("by_category")
-        if not isinstance(by_cat, dict):
-            errors.append(f"{prefix}.by_category must be an object")
-        else:
-            for cname, cvals in by_cat.items():
-                if not isinstance(cvals, dict):
-                    errors.append(f"{prefix}.by_category.{cname} must be an object")
-                    continue
-                if not _is_int(cvals.get("clip_count")):
-                    errors.append(f"{prefix}.by_category.{cname}.clip_count must be integer")
-                for mkey in ("mer_pct", "code_switch_retention_pct", "tech_term_hit_pct", "p50_ms"):
-                    if mkey not in cvals or not _is_opt_number(cvals[mkey]):
-                        errors.append(f"{prefix}.by_category.{cname}.{mkey} must exist and be number or null")
-
-        clips = model.get("clips")
-        if not isinstance(clips, list):
-            errors.append(f"{prefix}.clips must be an array")
-        else:
-            for cidx, clip in enumerate(clips):
-                cp = f"{prefix}.clips[{cidx}]"
-                if not isinstance(clip, dict):
-                    errors.append(f"{cp} must be an object")
-                    continue
-                for req_str in ("id", "category", "language"):
-                    if not isinstance(clip.get(req_str), str) or not clip[req_str].strip():
-                        errors.append(f"{cp}.{req_str} must be a non-empty string")
-                if not _is_number(clip.get("duration_s")):
-                    errors.append(f"{cp}.duration_s must be a number")
-                if clip.get("reference") is not None and not isinstance(clip.get("reference"), str):
-                    errors.append(f"{cp}.reference must be string or null")
-                if clip.get("hypothesis") is not None and not isinstance(clip.get("hypothesis"), str):
-                    errors.append(f"{cp}.hypothesis must be string or null")
-                if not _is_opt_number(clip.get("mer_pct")):
-                    errors.append(f"{cp}.mer_pct must be number or null")
-                csr = clip.get("code_switch_retained")
-                if csr is not None and not isinstance(csr, bool):
-                    errors.append(f"{cp}.code_switch_retained must be boolean or null")
-                for ikey in ("term_hits", "term_total"):
-                    iv = clip.get(ikey)
-                    if iv is not None and not _is_int(iv):
-                        errors.append(f"{cp}.{ikey} must be integer or null")
-                if not _is_opt_number(clip.get("p50_ms")):
-                    errors.append(f"{cp}.p50_ms must be number or null")
-                lats = clip.get("latencies_ms")
-                if not isinstance(lats, list) or not all(_is_number(x) for x in lats):
-                    errors.append(f"{cp}.latencies_ms must be a list of numbers")
-
-    return errors
-
-
-def parse_yaml_frontmatter(markdown_text: str) -> tuple[dict[str, Any] | None, list[str]]:
-    """Parse flat YAML frontmatter from an HF Space README.md without external dependencies."""
-    lines = markdown_text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return None, ["README.md must start with YAML frontmatter delimiter '---'"]
-
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            end_idx = idx
-            break
-    if end_idx is None:
-        return None, ["README.md YAML frontmatter is missing closing '---' delimiter"]
-
-    parsed: dict[str, Any] = {}
-    errors: list[str] = []
-    for lineno, raw in enumerate(lines[1:end_idx], start=2):
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if ":" not in stripped:
-            errors.append(f"README.md frontmatter line {lineno} is not a key: value pair")
-            continue
-        key, raw_val = stripped.split(":", 1)
-        key = key.strip()
-        val_str = raw_val.strip()
-        if len(val_str) >= 2 and val_str[0] == val_str[-1] and val_str[0] in ("'", '"'):
-            parsed[key] = val_str[1:-1]
-        elif val_str.lower() == "true":
-            parsed[key] = True
-        elif val_str.lower() == "false":
-            parsed[key] = False
-        else:
-            parsed[key] = val_str
-    return parsed, errors
-
-
-def scan_text_for_secrets(text: str, label: str) -> list[str]:
-    """Return privacy/secret violations found in text."""
-    findings: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        for rule_name, pattern in PRIVACY_PATTERNS:
-            match = pattern.search(line)
-            if match:
-                snippet = match.group(0)
-                redacted = snippet[:8] + "…" if len(snippet) > 12 else snippet
-                findings.append(f"privacy gate [{rule_name}] in {label}:{lineno} (matched {redacted!r})")
-    return findings
-
-
-def _collect_files(root_dir: Path) -> list[StagedFile]:
-    staged: list[StagedFile] = []
-    for path in sorted(root_dir.rglob("*")):
-        rel_parts = path.relative_to(root_dir).parts
-        if any(part in IGNORED_DIRS for part in rel_parts):
-            continue
-        if path.name in IGNORED_FILES or not path.is_file():
-            continue
-        rel_posix = path.relative_to(root_dir).as_posix()
-        staged.append(StagedFile(rel_path=rel_posix, src_path=path, size_bytes=path.stat().st_size))
-    return staged
-
-
-def _scan_staged_files(files: list[StagedFile]) -> list[str]:
-    errors: list[str] = []
-    for item in files:
-        errors.extend(scan_text_for_secrets(item.rel_path, f"filename:{item.rel_path}"))
-        if item.src_path.suffix.lower() in BINARY_SKIP_SCAN_EXTS:
-            continue
+def _check_text_file_content(fpath: Path) -> str | None:
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    with fpath.open("rb") as fh:
+        first = fh.read(65536)
+        if _starts_with_binary_magic(first):
+            return "audio_or_parquet"
         try:
-            content = item.src_path.read_text(encoding="utf-8")
+            decoder.decode(first, final=len(first) < 65536)
+            while len(first) == 65536:
+                chunk = fh.read(65536)
+                if not chunk:
+                    decoder.decode(b"", final=True)
+                    break
+                decoder.decode(chunk, final=False)
         except UnicodeDecodeError:
-            continue
-        errors.extend(scan_text_for_secrets(content, item.rel_path))
+            return "binary"
+    return None
+
+
+def _audit_dir_for_forbidden(root_dir: Path, repo_type: str, *, allow_parquet: bool) -> list[str]:
+    errors: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
+        dp = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            dpath = dp / dname
+            rel = dpath.relative_to(root_dir).as_posix()
+            if dpath.is_symlink():
+                errors.append(f"symlink is forbidden in {repo_type} directory: {rel}")
+                continue
+            if dname not in IGNORED_DIRS:
+                kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            fpath = dp / fname
+            rel = fpath.relative_to(root_dir).as_posix()
+            if fpath.is_symlink():
+                errors.append(f"symlink is forbidden in {repo_type} directory: {rel}")
+                continue
+            if fname in IGNORED_FILES:
+                continue
+            ext = fpath.suffix.lower()
+            if ext in FORBIDDEN_AUDIO_EXTS:
+                errors.append(f"forbidden raw audio file in {repo_type} directory: {rel}")
+            elif not allow_parquet and ext == ".parquet":
+                errors.append(f"forbidden parquet file in {repo_type} directory: {rel}")
+            elif not allow_parquet:
+                issue = _check_text_file_content(fpath)
+                if issue == "audio_or_parquet":
+                    errors.append(f"unexpected binary or audio file in {repo_type} directory: {rel}")
+                elif issue == "binary":
+                    errors.append(f"unexpected binary file in {repo_type} directory: {rel}")
     return errors
 
 
-def validate_space_staging(space_dir: Path, repo_id: str, results_file: Path | None = None) -> PublishPlan:
-    """Validate Space structure, frontmatter, schema, audio ban, and privacy gate."""
-    plan = PublishPlan(repo_type="space", repo_id=repo_id, root_dir=space_dir)
+def _copy_regular_to_stage(src: Path, stage_root: Path, rel_path: str) -> StagedFile:
+    dest = stage_root / rel_path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    return StagedFile(rel_path=rel_path, src_path=dest, size_bytes=dest.stat().st_size)
+
+
+def _validate_space_into_stage(
+    space_dir: Path, repo_id: str, results_file: Path | None, stage_root: Path
+) -> PublishPlan:
+    plan = PublishPlan(repo_type="space", repo_id=repo_id, root_dir=space_dir, stage_dir=stage_root)
+    if space_dir.is_symlink():
+        plan.errors.append(f"symlink is forbidden for space directory: {space_dir.name}")
+        return plan
     if not space_dir.is_dir():
         plan.errors.append(f"space directory does not exist: {space_dir}")
         return plan
-
-    staged = _collect_files(space_dir)
     if results_file is not None:
-        if not results_file.is_file():
+        if results_file.is_symlink():
+            plan.errors.append(f"symlink is forbidden for --results-file: {results_file.name}")
+        elif not results_file.is_file():
             plan.errors.append(f"results file does not exist: {results_file}")
+
+    plan.errors.extend(_audit_dir_for_forbidden(space_dir, "space", allow_parquet=False))
+
+    staged: list[StagedFile] = []
+    for rel_path in SPACE_ALLOWLIST:
+        use_override = rel_path == "data/results.json" and results_file is not None
+        src = results_file if use_override else (space_dir / rel_path)
+        assert src is not None
+        if use_override:
+            if src.is_symlink() or not src.is_file():
+                continue
         else:
-            staged = [f for f in staged if f.rel_path != "data/results.json"]
-            staged.append(
-                StagedFile(rel_path="data/results.json", src_path=results_file, size_bytes=results_file.stat().st_size)
-            )
-            staged.sort(key=lambda f: f.rel_path)
+            if _has_symlink_in_relpath(space_dir, src):
+                plan.errors.append(f"symlink is forbidden in space staging: {rel_path}")
+                continue
+            if not src.is_file():
+                plan.errors.append(f"missing required Space file: {rel_path}")
+                continue
+        staged.append(_copy_regular_to_stage(src, stage_root, rel_path))
 
     plan.files = staged
-    rel_map = {f.rel_path: f for f in staged}
-
     for item in staged:
-        ext = item.src_path.suffix.lower()
-        if ext in FORBIDDEN_SPACE_AUDIO_EXTS:
-            plan.errors.append(f"forbidden raw audio file in space staging: {item.rel_path}")
-
-    readme_item = rel_map.get("README.md")
-    if readme_item is None:
-        plan.errors.append("missing required Space file: README.md")
-    else:
-        fm, fm_errors = parse_yaml_frontmatter(readme_item.src_path.read_text(encoding="utf-8"))
-        plan.errors.extend(fm_errors)
-        if fm is not None:
-            for key in REQUIRED_SPACE_FRONTMATTER:
-                if key not in fm or fm[key] == "":
-                    plan.errors.append(f"space/README.md frontmatter missing required key: {key}")
-            if fm.get("sdk") != "static":
-                plan.errors.append(f"space/README.md frontmatter sdk must be 'static' (got {fm.get('sdk')!r})")
-            if fm.get("app_file") != "index.html":
-                plan.errors.append(f"space/README.md frontmatter app_file must be 'index.html' (got {fm.get('app_file')!r})")
-            if "pinned" in fm and not isinstance(fm["pinned"], bool):
-                plan.errors.append("space/README.md frontmatter pinned must be a boolean")
-
-    if "index.html" not in rel_map:
-        plan.errors.append("missing required Space file: index.html")
-
-    results_item = rel_map.get("data/results.json")
-    if results_item is None:
-        plan.errors.append("missing required Space file: data/results.json")
-    else:
+        plan.errors.extend(scan_text_for_secrets(item.rel_path, f"filename:{item.rel_path}"))
+        raw = item.src_path.read_bytes()
+        if _starts_with_binary_magic(raw):
+            plan.errors.append(f"unexpected binary or audio content in staged file: {item.rel_path}")
+            continue
         try:
-            results_obj = json.loads(results_item.src_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            plan.errors.append(f"failed to parse results JSON ({results_item.src_path}): {exc}")
-        else:
-            plan.errors.extend(validate_results_schema(results_obj))
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            plan.errors.append(f"unexpected non-UTF-8 binary content in staged file: {item.rel_path}")
+            continue
 
-    plan.errors.extend(_scan_staged_files(staged))
+        if item.rel_path == "README.md":
+            fm, fm_errors = parse_yaml_frontmatter(content)
+            plan.errors.extend(fm_errors)
+            if fm is not None:
+                for key in REQUIRED_SPACE_FRONTMATTER:
+                    if key not in fm or fm[key] == "":
+                        plan.errors.append(f"space/README.md frontmatter missing required key: {key}")
+                if fm.get("sdk") != "static":
+                    plan.errors.append(f"space/README.md frontmatter sdk must be 'static' (got {fm.get('sdk')!r})")
+                if fm.get("app_file") != "index.html":
+                    plan.errors.append(
+                        f"space/README.md frontmatter app_file must be 'index.html' (got {fm.get('app_file')!r})"
+                    )
+                if "pinned" in fm and not isinstance(fm["pinned"], bool):
+                    plan.errors.append("space/README.md frontmatter pinned must be a boolean")
+                plan.errors.extend(check_privacy_decoded(fm, path="README.md:frontmatter"))
+            plan.errors.extend(scan_text_for_secrets(content, item.rel_path))
+        elif item.rel_path == "data/results.json":
+            try:
+                results_obj = json.loads(content, parse_constant=reject_non_finite)
+            except (json.JSONDecodeError, ValueError) as exc:
+                plan.errors.append(f"failed to parse results JSON ({item.rel_path}): {exc}")
+            else:
+                plan.errors.extend(validate_results_schema(results_obj))
+        else:
+            plan.errors.extend(scan_text_for_secrets(content, item.rel_path))
     return plan
 
 
-def validate_dataset_staging(dataset_dir: Path, repo_id: str) -> PublishPlan:
-    """Validate Dataset staging directory and privacy gate."""
-    plan = PublishPlan(repo_type="dataset", repo_id=repo_id, root_dir=dataset_dir)
+def validate_space_staging(
+    space_dir: Path, repo_id: str, results_file: Path | None = None, *, stage_dir: Path | None = None
+) -> PublishPlan:
+    """Stage allowlisted Space assets into an explicit temp dir and validate the staged copy."""
+    if stage_dir is not None:
+        return _validate_space_into_stage(space_dir, repo_id, results_file, stage_dir)
+    with tempfile.TemporaryDirectory(prefix="hf_space_check_") as tmp_dir:
+        plan = _validate_space_into_stage(space_dir, repo_id, results_file, Path(tmp_dir))
+        plan.stage_dir = None
+        return plan
+
+
+def _validate_dataset_into_stage(dataset_dir: Path, repo_id: str, stage_root: Path) -> PublishPlan:
+    plan = PublishPlan(repo_type="dataset", repo_id=repo_id, root_dir=dataset_dir, stage_dir=stage_root)
+    if dataset_dir.is_symlink():
+        plan.errors.append(f"symlink is forbidden for dataset directory: {dataset_dir.name}")
+        return plan
     if not dataset_dir.is_dir():
         plan.errors.append(f"dataset directory does not exist: {dataset_dir}")
         return plan
 
-    staged = _collect_files(dataset_dir)
-    plan.files = staged
-    if not staged:
-        plan.errors.append(f"dataset directory is empty: {dataset_dir}")
+    plan.errors.extend(_audit_dir_for_forbidden(dataset_dir, "dataset", allow_parquet=True))
+
+    readme_src = dataset_dir / "README.md"
+    if _has_symlink_in_relpath(dataset_dir, readme_src):
+        plan.errors.append("symlink is forbidden for Dataset Card: README.md")
+        return plan
+    if not readme_src.is_file():
+        plan.errors.append("missing required Dataset Card file: README.md")
         return plan
 
-    rel_paths = {f.rel_path for f in staged}
-    if "README.md" not in rel_paths:
-        plan.errors.append("missing required Dataset Card file: README.md")
+    staged_readme = _copy_regular_to_stage(readme_src, stage_root, "README.md")
+    plan.files.append(staged_readme)
+    try:
+        readme_text = staged_readme.src_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        plan.errors.append("Dataset Card README.md is not valid UTF-8 text")
+        return plan
 
-    plan.errors.extend(_scan_staged_files(staged))
+    plan.errors.extend(scan_text_for_secrets(readme_text, "README.md"))
+    fm, fm_errors = parse_yaml_frontmatter(readme_text)
+    plan.errors.extend(fm_errors)
+    if fm is None:
+        return plan
+    plan.errors.extend(check_privacy_decoded(fm, path="README.md:frontmatter"))
+
+    tags = fm.get("tags")
+    if isinstance(tags, list) and any(str(t).lower() == "metadata-only" for t in tags):
+        plan.errors.append("metadata-only Dataset Card is not allowed for audio dataset publication")
+    ds_info = fm.get("dataset_info")
+    if isinstance(ds_info, dict) and isinstance(ds_info.get("features"), list):
+        has_audio = any(isinstance(f, dict) and f.get("name") == "audio" for f in ds_info["features"])
+        if not has_audio:
+            plan.errors.append("Dataset Card dataset_info.features is missing required 'audio' feature")
+
+    patterns = extract_data_file_patterns(fm)
+    if not patterns:
+        plan.errors.append("Dataset Card YAML frontmatter missing configs/data_files shard declarations")
+        return plan
+
+    root_resolved = dataset_dir.resolve()
+    selected_shards: dict[str, Path] = {}
+    for pattern in patterns:
+        pat_obj = Path(pattern)
+        if pat_obj.is_absolute() or pattern.startswith(("/", "~")) or "\\" in pattern or ".." in pat_obj.parts:
+            plan.errors.append(f"invalid Dataset Card data_files pattern: {pattern!r}")
+            continue
+        matches = [p for p in sorted(dataset_dir.glob(pattern)) if p.is_file() or p.is_symlink()]
+        if not matches:
+            plan.errors.append(f"Dataset Card data_files pattern {pattern!r} matched no Parquet shards")
+            continue
+        for match in matches:
+            rel = match.relative_to(dataset_dir).as_posix()
+            if _has_symlink_in_relpath(dataset_dir, match):
+                plan.errors.append(f"symlink matched by data_files is forbidden: {rel}")
+                continue
+            if not match.resolve().is_relative_to(root_resolved):
+                plan.errors.append(f"data_files match escapes dataset directory: {rel}")
+                continue
+            ext = match.suffix.lower()
+            if ext == ".jsonl":
+                plan.errors.append(f"metadata-only JSONL matched by data_files is forbidden: {rel}")
+            elif ext != ".parquet":
+                plan.errors.append(f"data_files pattern {pattern!r} matched non-Parquet file: {rel}")
+            else:
+                selected_shards[rel] = match
+
+    if not selected_shards:
+        plan.errors.append("no valid Parquet shards matched by Dataset Card data_files")
+        return plan
+
+    for rel_path, src_path in sorted(selected_shards.items()):
+        staged_item = _copy_regular_to_stage(src_path, stage_root, rel_path)
+        plan.files.append(staged_item)
+        plan.errors.extend(scan_text_for_secrets(rel_path, f"filename:{rel_path}"))
+        plan.errors.extend(validate_staged_parquet(staged_item.src_path, rel_path))
     return plan
+
+
+def validate_dataset_staging(dataset_dir: Path, repo_id: str, *, stage_dir: Path | None = None) -> PublishPlan:
+    """Stage README.md + exact card-selected Parquet shards into an explicit temp dir and validate."""
+    if stage_dir is not None:
+        return _validate_dataset_into_stage(dataset_dir, repo_id, stage_dir)
+    with tempfile.TemporaryDirectory(prefix="hf_ds_check_") as tmp_dir:
+        plan = _validate_dataset_into_stage(dataset_dir, repo_id, Path(tmp_dir))
+        plan.stage_dir = None
+        return plan
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -390,6 +404,9 @@ def _execute_push(plans: list[PublishPlan], private: bool, commit_message: str) 
         if err:
             print(f"ERROR: {err}", file=sys.stderr)
             return 2
+        if plan.stage_dir is None or not plan.stage_dir.is_dir():
+            print(f"ERROR: missing validated staging directory for {plan.repo_type} {plan.repo_id!r}", file=sys.stderr)
+            return 2
 
     try:
         from huggingface_hub import HfApi  # type: ignore[import-not-found]
@@ -420,18 +437,32 @@ def _execute_push(plans: list[PublishPlan], private: bool, commit_message: str) 
             create_kwargs["space_sdk"] = "static"
         api.create_repo(**create_kwargs)
 
-        with tempfile.TemporaryDirectory(prefix="hf_stage_") as tmp_dir:
-            stage_root = Path(tmp_dir)
-            for item in plan.files:
-                dest = stage_root / item.rel_path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item.src_path, dest)
-            api.upload_folder(
-                folder_path=str(stage_root),
-                repo_id=plan.repo_id,
-                repo_type=plan.repo_type,
-                commit_message=commit_message,
-            )
+        if private:
+            try:
+                info = api.repo_info(repo_id=plan.repo_id, repo_type=plan.repo_type)
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"ERROR: ABORTING UPLOAD: unable to verify private visibility for {plan.repo_type} "
+                    f"{plan.repo_id!r} ({exc}).",
+                    file=sys.stderr,
+                )
+                return 2
+            if getattr(info, "private", None) is not True:
+                print(
+                    f"ERROR: ABORTING UPLOAD: --private was requested, but {plan.repo_type} repo "
+                    f"{plan.repo_id!r} already exists and is PUBLIC (private={getattr(info, 'private', None)!r}).",
+                    file=sys.stderr,
+                )
+                return 2
+
+    for plan in plans:
+        assert plan.stage_dir is not None
+        api.upload_folder(
+            folder_path=str(plan.stage_dir),
+            repo_id=plan.repo_id,
+            repo_type=plan.repo_type,
+            commit_message=commit_message,
+        )
         print(f"Pushed {plan.repo_type} ({len(plan.files)} files, {_format_bytes(plan.total_bytes)}) -> {plan.repo_id}")
     return 0
 
@@ -441,70 +472,46 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Validate and publish voice-agent-asr-bench Dataset and/or Static Space to Hugging Face Hub (dry-run by default)."
     )
     parser.add_argument("--dataset-dir", type=Path, default=None, help="Directory containing packaged HF Dataset files.")
-    parser.add_argument(
-        "--dataset-repo",
-        default="<hf-owner>/voice-agent-asr-bench-dataset",
-        help="Target HF Dataset repo id (owner/name).",
-    )
+    parser.add_argument("--dataset-repo", default="<hf-owner>/voice-agent-asr-bench-dataset", help="Target HF Dataset repo id.")
     parser.add_argument("--space-dir", type=Path, default=None, help="Directory containing static HF Space files.")
-    parser.add_argument(
-        "--space-repo",
-        default="<hf-owner>/voice-agent-asr-bench",
-        help="Target HF Space repo id (owner/name).",
-    )
-    parser.add_argument(
-        "--results-file",
-        type=Path,
-        default=None,
-        help="Optional results.json path to stage as space data/results.json.",
-    )
-    parser.add_argument("--private", action="store_true", help="Create target HF repo(s) as private when pushing.")
-    parser.add_argument(
-        "--commit-message",
-        default="Update voice-agent-asr-bench benchmark artifacts",
-        help="Commit message used on --push.",
-    )
+    parser.add_argument("--space-repo", default="<hf-owner>/voice-agent-asr-bench", help="Target HF Space repo id.")
+    parser.add_argument("--results-file", type=Path, default=None, help="Optional results.json path to stage as data/results.json.")
+    parser.add_argument("--private", action="store_true", help="Create target HF repo(s) as private and verify visibility before push.")
+    parser.add_argument("--commit-message", default="Update voice-agent-asr-bench benchmark artifacts", help="Commit message on --push.")
     mode_group = parser.add_mutually_exclusive_group()
-    mode_group.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Run pre-flight privacy/schema checks and print manifest without network writes (default).",
-    )
-    mode_group.add_argument(
-        "--push",
-        action="store_true",
-        help="Actually upload staged files to Hugging Face Hub after pre-flight checks pass.",
-    )
+    mode_group.add_argument("--dry-run", action="store_true", help="Run pre-flight checks and print manifest without network writes (default).")
+    mode_group.add_argument("--push", action="store_true", help="Upload validated staging directory to Hugging Face Hub.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
-
     if args.space_dir is None and args.dataset_dir is None:
         args.space_dir = Path("space")
     elif args.results_file is not None and args.space_dir is None:
         args.space_dir = Path("space")
 
-    plans: list[PublishPlan] = []
-    if args.dataset_dir is not None:
-        plans.append(validate_dataset_staging(args.dataset_dir, args.dataset_repo))
-    if args.space_dir is not None:
-        plans.append(validate_space_staging(args.space_dir, args.space_repo, args.results_file))
+    with contextlib.ExitStack() as stack:
+        plans: list[PublishPlan] = []
+        if args.dataset_dir is not None:
+            ds_stage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hf_ds_stage_")))
+            plans.append(validate_dataset_staging(args.dataset_dir, args.dataset_repo, stage_dir=ds_stage))
+        if args.space_dir is not None:
+            sp_stage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hf_space_stage_")))
+            plans.append(validate_space_staging(args.space_dir, args.space_repo, args.results_file, stage_dir=sp_stage))
 
-    all_errors = [err for plan in plans for err in plan.errors]
-    if all_errors:
-        print("PRE-FLIGHT PRIVACY & INTEGRITY GATE: FAILED", file=sys.stderr)
-        for err in all_errors:
-            print(f"  - {err}", file=sys.stderr)
-        return 1
+        all_errors = [err for plan in plans for err in plan.errors]
+        if all_errors:
+            print("PRE-FLIGHT PRIVACY & INTEGRITY GATE: FAILED", file=sys.stderr)
+            for err in all_errors:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
 
-    if not args.push:
-        _print_dry_run_summary(plans, args)
-        return 0
-
-    return _execute_push(plans, private=args.private, commit_message=args.commit_message)
+        if not args.push:
+            _print_dry_run_summary(plans, args)
+            return 0
+        return _execute_push(plans, private=args.private, commit_message=args.commit_message)
 
 
 if __name__ == "__main__":

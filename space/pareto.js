@@ -60,7 +60,7 @@
     vb.clearNode(tooltipEl);
 
     const head = vb.el("div", { class: "tooltip-head" });
-    head.appendChild(vb.el("span", { class: "tooltip-title" }, pt.model.display_name || pt.model.model_id));
+    head.appendChild(vb.el("span", { class: "tooltip-title" }, vb.strOr(pt.model.display_name, vb.strOr(pt.model.model_id))));
     if (pt.isPareto) {
       head.appendChild(vb.el("span", { class: "pareto-badge" }, "Pareto Optimal"));
     }
@@ -69,8 +69,8 @@
 
     const grid = vb.el("div", { class: "tooltip-grid" });
     const rows = [
-      ["Precision / Mode", `${pt.model.precision || "—"} · ${pt.model.transcript_mode || "—"}`],
-      ["GPU", pt.model.gpu_name || "—"],
+      ["Precision / Mode", `${vb.strOr(pt.model.precision)} · ${vb.strOr(pt.model.transcript_mode)}`],
+      ["GPU", vb.strOr(pt.model.gpu_name)],
       ["MER%", vb.fmtNum(pt.metrics.mer_pct, 2, "%")],
       ["Code-Switch%", vb.fmtNum(pt.metrics.code_switch_retention_pct, 1, "%")],
       ["Tech-Term%", vb.fmtNum(pt.metrics.tech_term_hit_pct, 1, "%")],
@@ -229,11 +229,12 @@
       const color = ENGINE_COLORS[pt.model.engine] || "var(--accent)";
       const vramMissing = !Number.isFinite(pt.vram);
 
+      const labelText = vb.strOr(pt.model.display_name, vb.strOr(pt.model.model_id));
       const g = svgEl("g", {
         class: "pareto-point",
         tabindex: "0",
         role: "button",
-        "aria-label": `${pt.model.display_name || pt.model.model_id}, p50 ${pt.x} ms, ${effectiveY} ${pt.y}`,
+        "aria-label": `${labelText}, p50 ${pt.x} ms, ${effectiveY} ${pt.y}`,
       });
 
       g.appendChild(svgEl("circle", {
@@ -266,7 +267,7 @@
         "font-size": 11,
         "font-weight": pt.isPareto ? 700 : 500,
         "pointer-events": "none",
-      }, pt.model.display_name || pt.model.model_id));
+      }, labelText));
 
       const show = () => renderTooltip(els.tooltip, pt, effectiveY);
       const hide = () => { els.tooltip.hidden = true; };
@@ -280,7 +281,7 @@
     }
 
     els.chartHost.appendChild(svg);
-    const enginesPresent = Array.from(new Set(points.map((p) => p.model.engine).filter(Boolean)));
+    const enginesPresent = Array.from(new Set(points.map((p) => (typeof p.model.engine === "string" ? p.model.engine : "")).filter(Boolean)));
     renderLegend(els.legend, enginesPresent);
   }
 
