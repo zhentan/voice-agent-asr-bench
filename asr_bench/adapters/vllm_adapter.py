@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
+import secrets
 import shutil
-import signal
+import socket
 import statistics
 import subprocess
 import tempfile
@@ -26,6 +26,7 @@ from asr_bench.adapters.base import (
     query_gpu_vram_mib,
     resolve_asr_venv_bin,
     sanitize_error_text,
+    terminate_process_group,
 )
 from asr_bench.schema import ModelSpec, PromptClip
 
@@ -53,6 +54,24 @@ def validate_loopback_url(url: str) -> str:
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError(f"Loopback URL must not include credentials, query, or fragment: {url!r}")
     return url
+
+
+def ensure_loopback_port_available(port: int, host: str = "127.0.0.1") -> None:
+    """Fail fast if ``host:port`` is already occupied before launching a vLLM server."""
+    port_num = int(port)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.25)
+        if probe.connect_ex((host, port_num)) == 0:
+            raise RuntimeError(
+                f"Loopback port {host}:{port_num} is already occupied; refusing to launch vLLM"
+            )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind((host, port_num))
+        except OSError as err:
+            raise RuntimeError(
+                f"Loopback port {host}:{port_num} is already in use; refusing to launch vLLM"
+            ) from err
 
 
 def encode_multipart_wav(
@@ -102,12 +121,14 @@ class LoopbackHttpTranscriber:
         model: str,
         *,
         language: str | None = None,
+        api_key: str | None = None,
         timeout_s: float = 60.0,
         opener: urllib.request.OpenerDirector | None = None,
     ) -> None:
         self.url = validate_loopback_url(url)
         self.model = model.strip()
         self.language = (language or "").strip() or None
+        self._api_key = (api_key or "").strip() or None
         self.timeout_s = float(timeout_s)
         self._opener = opener or build_loopback_opener()
 
@@ -118,11 +139,14 @@ class LoopbackHttpTranscriber:
             self.language,
             filename=filename,
         )
+        headers = {"Accept": "application/json", "Content-Type": content_type}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         req = urllib.request.Request(
             self.url,
             data=body,
             method="POST",
-            headers={"Accept": "application/json", "Content-Type": content_type},
+            headers=headers,
         )
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
@@ -145,15 +169,29 @@ class LoopbackHttpTranscriber:
         return payload["text"].strip()
 
 
+def _models_response_matches(raw: bytes, expected_model: str | None) -> bool:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return False
+    if expected_model is None:
+        return True
+    return any(isinstance(item, dict) and item.get("id") == expected_model for item in payload["data"])
+
+
 def wait_for_vllm_ready(
     port: int,
     proc: subprocess.Popen,
     *,
+    expected_model: str | None = None,
+    api_key: str | None = None,
     timeout_s: float = 360.0,
     log_path: Path | None = None,
     poll_interval_s: float = 0.5,
 ) -> None:
-    """Poll ``GET http://127.0.0.1:<port>/v1/models`` until HTTP 200 or early exit."""
+    """Poll ``GET http://127.0.0.1:<port>/v1/models`` verifying our per-launch key and model."""
     url = validate_loopback_url(f"http://127.0.0.1:{port}/v1/models")
     opener = build_loopback_opener()
     deadline = time.monotonic() + timeout_s
@@ -163,29 +201,55 @@ def wait_for_vllm_ready(
             if log_path is not None and log_path.is_file():
                 tail = sanitize_error_text(log_path.read_text(encoding="utf-8", errors="replace")[-600:])
             raise RuntimeError(f"vLLM server exited early (code {proc.returncode}): {tail}")
+        if api_key:
+            try:
+                with opener.open(urllib.request.Request(url, method="GET"), timeout=2.0) as unauth_resp:
+                    if unauth_resp.status == 200:
+                        raise RuntimeError(
+                            f"Loopback server on 127.0.0.1:{port} accepted unauthenticated /v1/models; "
+                            "refusing to send audio to a foreign server"
+                        )
+            except urllib.error.HTTPError as err:
+                try:
+                    err.close()
+                except Exception:
+                    pass
+                if err.code not in (401, 403):
+                    time.sleep(poll_interval_s)
+                    continue
+            except (urllib.error.URLError, OSError, http.client.HTTPException):
+                time.sleep(poll_interval_s)
+                continue
+
+        headers = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        req = urllib.request.Request(url, method="GET", headers=headers)
         try:
-            with opener.open(url, timeout=2.0) as resp:
+            with opener.open(req, timeout=2.0) as resp:
                 if resp.status == 200:
+                    raw = resp.read()
+                    if proc.poll() is not None:
+                        continue
+                    if not _models_response_matches(raw, expected_model):
+                        raise RuntimeError(
+                            f"vLLM server on 127.0.0.1:{port} did not advertise expected model {expected_model!r}"
+                        )
                     return
-        except Exception:
+        except urllib.error.HTTPError as err:
+            try:
+                err.close()
+            except Exception:
+                pass
+            if api_key and err.code in (401, 403):
+                raise RuntimeError(
+                    f"Loopback server on 127.0.0.1:{port} rejected this launch's API key; "
+                    "another server may own the port"
+                ) from None
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
             pass
         time.sleep(poll_interval_s)
     raise TimeoutError(f"vLLM server did not become ready on 127.0.0.1:{port} within {timeout_s:.0f}s")
-
-
-def terminate_process_group(proc: subprocess.Popen, timeout_s: float = 15.0) -> None:
-    """Terminate an isolated process group cleanly, escalating to SIGKILL if required."""
-    if proc.poll() is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=timeout_s)
-    except Exception:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=5.0)
-        except Exception:
-            pass
 
 
 def benchmark_loopback_transcriber(
@@ -242,7 +306,13 @@ def resolve_vllm_binary(ctx: AdapterContext) -> Path:
     )
 
 
-def build_vllm_command(vllm_bin: Path, spec: ModelSpec, port: int) -> list[str]:
+def build_vllm_command(
+    vllm_bin: Path,
+    spec: ModelSpec,
+    port: int,
+    *,
+    api_key: str | None = None,
+) -> list[str]:
     """Build loopback-only ``vllm serve`` command from ``ModelSpec``."""
     cmd = [
         str(vllm_bin),
@@ -263,7 +333,12 @@ def build_vllm_command(vllm_bin: Path, spec: ModelSpec, port: int) -> list[str]:
     if args.get("served_model_name") is not None:
         cmd.extend(["--served-model-name", str(args["served_model_name"])])
     for extra in args.get("extra_args") or []:
-        cmd.append(str(extra))
+        extra_str = str(extra)
+        if extra_str == "--api-key" or extra_str.startswith("--api-key="):
+            raise ValueError("ModelSpec.engine_args.extra_args must not override --api-key")
+        cmd.append(extra_str)
+    if api_key:
+        cmd.extend(["--api-key", api_key])
     return cmd
 
 
@@ -306,7 +381,9 @@ class VllmAdapter(BaseAdapter):
         ctx: AdapterContext,
     ) -> AdapterRunResult:
         vllm_bin = resolve_vllm_binary(ctx)
-        cmd = build_vllm_command(vllm_bin, spec, ctx.port)
+        ensure_loopback_port_available(ctx.port)
+        api_key = secrets.token_urlsafe(24)
+        cmd = build_vllm_command(vllm_bin, spec, ctx.port, api_key=api_key)
         served_model = str((spec.engine_args or {}).get("served_model_name") or spec.hf_repo)
         language = (spec.engine_args or {}).get("language")
         engine_version = self.detect_version(ctx)
@@ -323,12 +400,20 @@ class VllmAdapter(BaseAdapter):
         )
         tmp_log.close()
         try:
-            wait_for_vllm_ready(ctx.port, proc, timeout_s=ctx.timeout_s, log_path=log_path)
+            wait_for_vllm_ready(
+                ctx.port,
+                proc,
+                expected_model=served_model,
+                api_key=api_key,
+                timeout_s=ctx.timeout_s,
+                log_path=log_path,
+            )
             cold_load_s = round(time.monotonic() - t_boot, 2)
             transcriber = LoopbackHttpTranscriber(
                 url=f"http://127.0.0.1:{ctx.port}/v1/audio/transcriptions",
                 model=served_model,
                 language=str(language) if language else None,
+                api_key=api_key,
                 timeout_s=60.0,
             )
             per_clip, peak_vram = benchmark_loopback_transcriber(

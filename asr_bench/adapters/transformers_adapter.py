@@ -154,7 +154,7 @@ result = {{
     "peak_vram_mib": peak_torch,
     "per_clip": per_clip,
 }}
-print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False))
+print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False, allow_nan=False))
 """
 
 

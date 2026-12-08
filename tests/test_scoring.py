@@ -34,6 +34,17 @@ class TestTokenizeMixed(unittest.TestCase):
             ["帮", "我", "把", "pr", "的", "git", "rebase", "一", "下", "再", "跑", "pytest"],
         )
 
+    def test_unicode_han_extensions_and_underscore_split(self) -> None:
+        self.assertEqual(tokenize_mixed("max_model_len"), ["max", "model", "len"])
+        # Ext A (U+3400), BMP (U+4E2D), Compat Unified (U+FA0E, preserved by NFKC),
+        # Compat (U+F900 -> 豈 via NFKC), Ext B (U+20000), Compat Supp (U+2F800 -> 丽 via NFKC),
+        # Ext G (U+30000), Ext H (U+31350), Ideographic zero (U+3007)
+        text = "㐀中\uFA0E豈𠀀丽𰀀𱍐〇abc_123"
+        self.assertEqual(
+            tokenize_mixed(text),
+            ["㐀", "中", "\uFA0E", "豈", "𠀀", "丽", "𰀀", "𱍐", "〇", "abc", "123"],
+        )
+
     def test_empty_and_punctuation_only(self) -> None:
         self.assertEqual(tokenize_mixed(""), [])
         self.assertEqual(tokenize_mixed(None), [])
@@ -79,6 +90,16 @@ class TestCodeSwitchRetention(unittest.TestCase):
         self.assertIsNone(
             check_code_switch_retained("", "hello", category="uncategorized", language=None)
         )
+        # Even when tagged code_switch, missing or monolingual reference returns None
+        self.assertIsNone(
+            check_code_switch_retained("", "用 pytest", category="code_switch", language="en-zh")
+        )
+        self.assertIsNone(
+            check_code_switch_retained("pure english", "用 pytest", category="code_switch")
+        )
+        self.assertIsNone(
+            check_code_switch_retained("纯中文句子", "用 pytest", category="code_switch")
+        )
 
     def test_good_code_switch_retained(self) -> None:
         ref = "你觉得这个 Kubernetes deployment 配置有没有问题？"
@@ -86,6 +107,12 @@ class TestCodeSwitchRetention(unittest.TestCase):
         self.assertTrue(
             check_code_switch_retained(ref, hyp, category="code_switch", language="en-zh")
         )
+
+    def test_catches_unrelated_hanzi_and_latin_content(self) -> None:
+        self.assertFalse(check_code_switch_retained("用 pytest", "啊 hello", category="code_switch"))
+        self.assertFalse(check_code_switch_retained("用 pytest", "用 hello", category="code_switch"))
+        self.assertFalse(check_code_switch_retained("用 pytest", "啊 pytest", category="code_switch"))
+        self.assertFalse(check_code_switch_retained("请帮我看下 pytest", "啊啊啊 pytest", category="code_switch"))
 
     def test_catches_whisper_zh_to_en_translation(self) -> None:
         ref = "帮我把这个 PR 的 git rebase 一下，然后跑一遍 pytest。"
@@ -95,7 +122,7 @@ class TestCodeSwitchRetention(unittest.TestCase):
         )
 
     def test_catches_partial_you_juede_hanzi_drop(self) -> None:
-        # 13 Hanzi in ref; "you觉得..." retains only 2 Hanzi (< 40% threshold = 5.2)
+        # 13 Hanzi in ref; "you觉得..." retains only 2 matched Hanzi (< 40% threshold = 5.2)
         ref = "你觉得这个 Kubernetes deployment 配置有没有问题？"
         partial_hyp = "you觉得 this Kubernetes deployment config has any problem?"
         self.assertFalse(
@@ -110,7 +137,7 @@ class TestCodeSwitchRetention(unittest.TestCase):
         )
 
     def test_exact_40_percent_boundary(self) -> None:
-        # 5 Hanzi in ref -> 2 Hanzi is exactly 40% (pass), 1 Hanzi is 20% (fail)
+        # 5 Hanzi in ref -> 2 matched Hanzi is exactly 40% (pass), 1 matched Hanzi is 20% (fail)
         ref = "请帮我看下 pytest"
         self.assertTrue(check_code_switch_retained(ref, "帮看 pytest", category="code_switch"))
         self.assertFalse(check_code_switch_retained(ref, "看 pytest", category="code_switch"))
@@ -127,6 +154,7 @@ class TestScoreExpectedTerms(unittest.TestCase):
         terms = ["cargo clippy", "tool calling", "Raspberry Pi 5", "vLLM"]
         hyp = "Use cargo clippy and enable tool-calling on Raspberry Pi 5 with vllm."
         self.assertEqual(score_expected_terms(terms, hyp), (4, 4))
+        self.assertEqual(score_expected_terms(["tool-calling"], "enable tool calling now"), (1, 1))
 
         # Non-contiguous tokens must not match a multi-word phrase
         self.assertEqual(
@@ -138,6 +166,21 @@ class TestScoreExpectedTerms(unittest.TestCase):
             score_expected_terms(["Raspberry Pi 5"], "Deploy on Raspberry Pi 4."),
             (0, 1),
         )
+
+    def test_preserves_meaningful_technical_symbols(self) -> None:
+        self.assertEqual(score_expected_terms(["C++"], "We use C++."), (1, 1))
+        self.assertEqual(score_expected_terms(["C++"], "We use C."), (0, 1))
+        self.assertEqual(score_expected_terms(["C#"], "Write C# code."), (1, 1))
+        self.assertEqual(score_expected_terms(["C#"], "Write C code."), (0, 1))
+        self.assertEqual(score_expected_terms(["--force"], "Run git push --force."), (1, 1))
+        self.assertEqual(score_expected_terms(["--force"], "Use the force."), (0, 1))
+        self.assertEqual(score_expected_terms(["foo bar"], "Pass --foo-bar flag."), (0, 1))
+        self.assertEqual(score_expected_terms(["CC-BY-4.0"], "协议标成 CC-BY-4.0。"), (1, 1))
+        self.assertEqual(score_expected_terms(["CC-BY-4.0"], "协议标成 CC-BY-4/0。"), (0, 1))
+        self.assertEqual(score_expected_terms(["max_model_len"], "Set max_model_len=4096."), (1, 1))
+        self.assertEqual(score_expected_terms(["max_model_len"], "Set max model len 4096."), (0, 1))
+        self.assertEqual(score_expected_terms(["v0.1"], "Release v0.1."), (1, 1))
+        self.assertEqual(score_expected_terms(["v0.1"], "Release v0 1."), (0, 1))
 
     def test_cjk_terms_and_empty_terms(self) -> None:
         self.assertEqual(score_expected_terms(["结束对话"], "现在结束对话吧。"), (1, 1))
@@ -197,9 +240,82 @@ class TestAggregateModelMetrics(unittest.TestCase):
         self.assertEqual(by_cat["en_code"]["mer_pct"], 0.0)
         self.assertIsNone(by_cat["en_code"]["code_switch_retention_pct"])
         self.assertEqual(by_cat["en_code"]["tech_term_hit_pct"], 100.0)
+        self.assertEqual(by_cat["en_code"]["p95_ms"], 120.0)
 
         self.assertEqual(by_cat["code_switch"]["clip_count"], 2)
         self.assertEqual(by_cat["code_switch"]["code_switch_retention_pct"], 50.0)
+        self.assertEqual(by_cat["code_switch"]["p95_ms"], 220.0)
+
+    def test_category_p95_matches_overall_nearest_rank(self) -> None:
+        clips = [
+            PromptClip(id="c1", wav="c1.wav", category="en_code", language="en", reference="ok", duration_s=1.0),
+            PromptClip(id="c2", wav="c2.wav", category="en_code", language="en", reference="ok", duration_s=1.0),
+        ]
+        per_clip = [
+            {"id": "c1", "hypothesis": "ok", "latencies_ms": [10.0]},
+            {"id": "c2", "hypothesis": "ok", "latencies_ms": [110.0]},
+        ]
+        agg = aggregate_model_metrics(clips, per_clip)
+        self.assertEqual(agg["metrics"]["p95_ms"], 110.0)
+        self.assertEqual(agg["by_category"]["en_code"]["p95_ms"], 110.0)
+
+    def test_punctuation_only_reference_counts_insertions_in_corpus_mer(self) -> None:
+        clips = [
+            PromptClip(id="c1", wav="c1.wav", category="en_code", language="en", reference="OK", duration_s=1.0),
+            PromptClip(id="c2", wav="c2.wav", category="en_code", language="en", reference="...", duration_s=1.0),
+        ]
+        per_clip = [
+            {"id": "c1", "hypothesis": "OK", "latencies_ms": [50.0]},
+            {"id": "c2", "hypothesis": "extra words", "latencies_ms": [60.0]},
+        ]
+        agg = aggregate_model_metrics(clips, per_clip)
+        self.assertEqual(agg["clips"][1]["mer_pct"], 100.0)
+        self.assertEqual(agg["metrics"]["mer_pct"], 200.0)
+        self.assertEqual(agg["by_category"]["en_code"]["mer_pct"], 200.0)
+
+        # Punctuation-only corpus with zero ref tokens
+        only_punct = [PromptClip(id="p1", wav="p1.wav", category="en_code", reference="...", duration_s=1.0)]
+        self.assertEqual(
+            aggregate_model_metrics(only_punct, [{"id": "p1", "hypothesis": "extra", "latencies_ms": [10.0]}])["metrics"]["mer_pct"],
+            100.0,
+        )
+        self.assertEqual(
+            aggregate_model_metrics(only_punct, [{"id": "p1", "hypothesis": "?!", "latencies_ms": [10.0]}])["metrics"]["mer_pct"],
+            0.0,
+        )
+
+    def test_rejects_mismatched_and_duplicate_result_ids(self) -> None:
+        clips = [
+            PromptClip(id="A", wav="A.wav", reference="alpha", duration_s=1.0),
+            PromptClip(id="B", wav="B.wav", reference="beta", duration_s=1.0),
+        ]
+        # Mismatched IDs must fail closed instead of falling back to positional alignment
+        with self.assertRaises(ValueError):
+            aggregate_model_metrics(
+                clips,
+                [
+                    {"id": "B", "hypothesis": "beta", "latencies_ms": [10.0]},
+                    {"id": "C", "hypothesis": "gamma", "latencies_ms": [10.0]},
+                ],
+            )
+        # Duplicate result IDs must raise
+        with self.assertRaises(ValueError):
+            aggregate_model_metrics(
+                clips,
+                [
+                    {"id": "A", "hypothesis": "alpha", "latencies_ms": [10.0]},
+                    {"id": "A", "hypothesis": "alpha", "latencies_ms": [10.0]},
+                ],
+            )
+        # Reordered exact 1-to-1 IDs pair accurately
+        reordered = aggregate_model_metrics(
+            clips,
+            [
+                {"id": "B", "hypothesis": "beta", "latencies_ms": [20.0]},
+                {"id": "A", "hypothesis": "alpha", "latencies_ms": [10.0]},
+            ],
+        )
+        self.assertEqual([(c["id"], c["hypothesis"]) for c in reordered["clips"]], [("A", "alpha"), ("B", "beta")])
 
     def test_nullable_metrics_when_unlabeled(self) -> None:
         clips = [

@@ -7,6 +7,7 @@ Conforms strictly to ``SCHEMA.md`` and stays stdlib-only at import time (using
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import re
 import wave
@@ -14,34 +15,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-SCHEMA_VERSION = "1.0"
+from asr_bench.validation import (
+    ALLOWED_ENGINES,
+    PRIVACY_PATTERNS,
+    SCHEMA_VERSION,
+    check_privacy_decoded,
+    find_payload_errors,
+    validate_results_payload,
+)
+
 EXPECTED_SAMPLE_RATE = 16000
-ALLOWED_ENGINES: tuple[str, ...] = ("vllm", "transformers", "faster-whisper", "onnx-asr", "docker-vllm")
 ALLOWED_CATEGORIES: tuple[str, ...] = (
     "en_code", "zh_code", "code_switch", "short_commands", "multi_sentence_pauses",
 )
 ALLOWED_LANGUAGES: tuple[str, ...] = ("en", "zh", "en-zh")
 
-_HOST_PATH_RE = re.compile(r"(?:/home/|/Users/|/root/|[A-Za-z]:\\Users\\)")
-_SECRET_TOKEN_RE = re.compile(r"(?:\bhf_[A-Za-z0-9]{6,}\b|\bgh[po]_[A-Za-z0-9]{6,}\b|\bBearer\s+\S+)")
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _INT_RE = re.compile(r"^-?\d+$")
 _FLOAT_RE = re.compile(r"^-?(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|\d+\.\d+[eE][+-]?\d+)$")
 
-_REQUIRED_METRICS_KEYS = (
-    "mer_pct", "code_switch_retention_pct", "tech_term_hit_pct", "p50_ms", "p95_ms", "mean_ms", "rtfx",
-)
-_REQUIRED_CATEGORY_KEYS = (
-    "clip_count", "mer_pct", "code_switch_retention_pct", "tech_term_hit_pct", "p50_ms",
-)
-_REQUIRED_CLIP_KEYS = (
-    "id", "category", "language", "duration_s", "reference", "hypothesis",
-    "mer_pct", "code_switch_retained", "term_hits", "term_total", "p50_ms", "latencies_ms",
-)
-_REQUIRED_MODEL_KEYS = (
-    "model_id", "display_name", "hf_repo", "engine", "engine_version", "precision",
-    "transcript_mode", "gpu_name", "evaluated_at", "repeats", "cold_load_s",
-    "peak_vram_mib", "status", "error", "metrics", "by_category", "clips",
-)
+
+def validate_clip_id(raw_id: Any) -> str:
+    """Validate a safe, filename-friendly clip ID without traversal or leading dots."""
+    if not isinstance(raw_id, str):
+        raise ValueError("Clip id must be a non-empty string")
+    clip_id = raw_id.strip()
+    if not clip_id or ".." in clip_id or not SAFE_ID_RE.match(clip_id):
+        raise ValueError(f"Unsafe or empty clip id: {raw_id!r}")
+    return clip_id
+
+
+def _is_absolute_or_unsafe_relpath(raw_wav: str) -> bool:
+    if not raw_wav or Path(raw_wav).is_absolute() or _WINDOWS_ABS_RE.match(raw_wav):
+        return True
+    if raw_wav.startswith(("~", "/", "\\")):
+        return True
+    if ".." in Path(raw_wav).parts or ".." in raw_wav.replace("\\", "/").split("/"):
+        return True
+    return bool(check_privacy_decoded(raw_wav, label="wav"))
 
 
 @dataclass
@@ -65,14 +77,10 @@ class PromptClip:
     created_at: str | None = None
 
     def __post_init__(self) -> None:
-        self.id = str(self.id).strip()
-        if not self.id:
-            raise ValueError("PromptClip.id must be non-empty")
+        self.id = validate_clip_id(self.id)
         raw_wav = str(self.wav).strip()
-        if not raw_wav or Path(raw_wav).is_absolute() or _HOST_PATH_RE.search(raw_wav):
-            raise ValueError(f"PromptClip.wav must be a relative path, got {raw_wav!r}")
-        if ".." in Path(raw_wav).parts:
-            raise ValueError(f"PromptClip.wav must not traverse parent directories: {raw_wav!r}")
+        if _is_absolute_or_unsafe_relpath(raw_wav):
+            raise ValueError("PromptClip.wav must be a safe relative path")
         self.wav = Path(raw_wav).as_posix()
         self.category = (str(self.category).strip() if self.category else "") or "uncategorized"
         if self.language is not None:
@@ -166,20 +174,58 @@ class BenchmarkReport:
         )
 
 
+def compute_model_config_fingerprint(spec: ModelSpec, *, repeats: int) -> str:
+    """Return a privacy-safe SHA-256 fingerprint of effective ``ModelSpec`` execution config."""
+    canonical = json.dumps(
+        {
+            "hf_repo": spec.hf_repo,
+            "engine": spec.engine,
+            "precision": spec.precision,
+            "transcript_mode": spec.transcript_mode,
+            "engine_args": spec.engine_args,
+            "repeats": max(1, int(repeats)),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def compute_dataset_fingerprint(clips: Sequence[PromptClip]) -> str:
+    """Return a deterministic SHA-256 fingerprint of ordered clips and evaluation metadata."""
+    rows = [
+        [
+            clip.id,
+            round(float(clip.duration_s), 3),
+            clip.category,
+            clip.language,
+            clip.reference,
+            list(clip.expected_terms),
+        ]
+        for clip in clips
+    ]
+    canonical = json.dumps(rows, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _inspect_wav(wav_path: Path) -> tuple[int, float] | None:
     """Return ``(sample_rate, duration_s)`` for valid 16 kHz mono s16le WAVs, else ``None``."""
-    with wave.open(str(wav_path), "rb") as wf:
-        sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
+    except (wave.Error, EOFError, OSError):
+        return None
     if sr != EXPECTED_SAMPLE_RATE or ch != 1 or sw != 2 or nf <= 0:
         return None
     return sr, round(nf / sr, 3)
 
 
-def _clip_from_manifest_row(session_dir: Path, row: Mapping[str, Any], line_no: int) -> PromptClip | None:
-    if not isinstance(row, Mapping) or not row.get("wav"):
-        raise ValueError(f"manifest.jsonl line {line_no} must be a JSON object with 'wav'")
-    wav_rel = str(row["wav"]).strip()
-    if Path(wav_rel).is_absolute():
+def _clip_from_manifest_row(session_dir: Path, row: Any, line_no: int) -> PromptClip:
+    if not isinstance(row, Mapping) or not isinstance(row.get("wav"), str) or not row["wav"].strip():
+        raise ValueError(f"manifest.jsonl line {line_no} must be a JSON object with non-empty string 'wav'")
+    wav_rel = row["wav"].strip()
+    if Path(wav_rel).is_absolute() or _WINDOWS_ABS_RE.match(wav_rel) or wav_rel.startswith(("~", "/", "\\")):
         raise ValueError(f"manifest.jsonl line {line_no} contains absolute wav path")
     wav_path = (session_dir / wav_rel).resolve()
     try:
@@ -187,13 +233,20 @@ def _clip_from_manifest_row(session_dir: Path, row: Mapping[str, Any], line_no: 
     except ValueError as err:
         raise ValueError(f"manifest.jsonl line {line_no} escapes dataset directory") from err
     if not wav_path.is_file():
-        return None
+        raise ValueError(f"manifest.jsonl line {line_no} references missing WAV file")
     wav_info = _inspect_wav(wav_path)
     if wav_info is None:
-        return None
+        raise ValueError(
+            f"manifest.jsonl line {line_no} WAV must be non-empty 16kHz mono 16-bit PCM ({rel_posix})"
+        )
     sr, duration_s = wav_info
+    raw_id = row["id"] if "id" in row else wav_path.stem
+    try:
+        clip_id = validate_clip_id(raw_id)
+    except ValueError as err:
+        raise ValueError(f"manifest.jsonl line {line_no}: {err}") from err
     return PromptClip(
-        id=str(row.get("id") or wav_path.stem),
+        id=clip_id,
         wav=rel_posix,
         category=row.get("category") or "uncategorized",
         language=row.get("language"),
@@ -219,21 +272,37 @@ def load_dataset(dir_path: str | Path) -> list[PromptClip]:
     manifest_path = session_dir / "manifest.jsonl"
     clips: list[PromptClip] = []
     if manifest_path.is_file():
+        seen_ids: set[str] = set()
         for line_no, raw_line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), 1):
             if not raw_line.strip():
                 continue
-            clip = _clip_from_manifest_row(session_dir, json.loads(raw_line), line_no)
-            if clip is not None:
-                clips.append(clip)
+            try:
+                parsed = json.loads(raw_line)
+            except json.JSONDecodeError as err:
+                raise ValueError(f"manifest.jsonl line {line_no} is not valid JSON") from err
+            clip = _clip_from_manifest_row(session_dir, parsed, line_no)
+            if clip.id in seen_ids:
+                raise ValueError(f"manifest.jsonl line {line_no} has duplicate clip id {clip.id!r}")
+            seen_ids.add(clip.id)
+            clips.append(clip)
     else:
         for wav_path in sorted(session_dir.glob("*.wav")):
-            wav_info = _inspect_wav(wav_path)
+            if wav_path.name.startswith("."):
+                continue
+            resolved_wav = wav_path.resolve()
+            try:
+                resolved_wav.relative_to(session_dir)
+            except ValueError as err:
+                raise ValueError(f"WAV file {wav_path.name!r} resolves outside dataset directory") from err
+            if not resolved_wav.is_file():
+                raise ValueError(f"WAV file {wav_path.name!r} does not resolve to an existing file")
+            wav_info = _inspect_wav(resolved_wav)
             if wav_info is None:
                 continue
             sr, duration_s = wav_info
             clips.append(
                 PromptClip(id=wav_path.stem, wav=wav_path.name, duration_s=duration_s, sample_rate=sr)
-                .attach_source_path(wav_path)
+                .attach_source_path(resolved_wav)
             )
     return clips
 
@@ -392,79 +461,25 @@ def load_models_catalog(path: str | Path, *, force_fallback: bool = False) -> li
     return specs
 
 
-def _scan_sensitive_strings(obj: Any, path: str, errors: list[str]) -> None:
-    if isinstance(obj, str):
-        if _HOST_PATH_RE.search(obj):
-            errors.append(f"{path}: contains forbidden host path")
-        if _SECRET_TOKEN_RE.search(obj):
-            errors.append(f"{path}: contains forbidden secret/token pattern")
-    elif isinstance(obj, Mapping):
-        for k, v in obj.items():
-            _scan_sensitive_strings(v, f"{path}.{k}", errors)
-    elif isinstance(obj, list):
-        for idx, item in enumerate(obj):
-            _scan_sensitive_strings(item, f"{path}[{idx}]", errors)
-
-
-def _require_keys(obj: Any, keys: Sequence[str], prefix: str, errors: list[str]) -> bool:
-    if not isinstance(obj, Mapping):
-        errors.append(f"{prefix} must be an object")
-        return False
-    for key in keys:
-        if key not in obj:
-            errors.append(f"{prefix} missing key {key!r}")
-    return True
-
-
-def _is_number(val: Any) -> bool:
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
-
-
-def find_payload_errors(payload: Any) -> list[str]:
-    """Return a list of schema/privacy validation errors for a results.json payload."""
-    errors: list[str] = []
-    if not _require_keys(payload, ("schema_version", "generated_at", "dataset", "hardware", "models"), "$", errors):
-        return errors
-    if payload.get("schema_version") != SCHEMA_VERSION:
-        errors.append(f"schema_version must be {SCHEMA_VERSION!r}, got {payload.get('schema_version')!r}")
-    _require_keys(payload.get("dataset"), ("name", "clip_count", "total_audio_s", "categories", "has_references"), "dataset", errors)
-    _require_keys(payload.get("hardware"), ("gpu_name", "gpu_vram_total_mib", "gpu_index"), "hardware", errors)
-
-    models = payload.get("models")
-    if not isinstance(models, list):
-        errors.append("models must be a list")
-    else:
-        for idx, m in enumerate(models):
-            prefix = f"models[{idx}]"
-            if not _require_keys(m, _REQUIRED_MODEL_KEYS, prefix, errors):
-                continue
-            if m.get("engine") not in ALLOWED_ENGINES:
-                errors.append(f"{prefix}.engine invalid: {m.get('engine')!r}")
-            if m.get("status") not in ("ok", "error"):
-                errors.append(f"{prefix}.status must be 'ok' or 'error', got {m.get('status')!r}")
-            if _require_keys(m.get("metrics"), _REQUIRED_METRICS_KEYS, f"{prefix}.metrics", errors):
-                for key in _REQUIRED_METRICS_KEYS:
-                    val = m["metrics"].get(key)
-                    if val is not None and not _is_number(val):
-                        errors.append(f"{prefix}.metrics.{key} must be number or null")
-            if isinstance(m.get("by_category"), Mapping):
-                for cat_name, cat_val in m["by_category"].items():
-                    _require_keys(cat_val, _REQUIRED_CATEGORY_KEYS, f"{prefix}.by_category.{cat_name}", errors)
-            else:
-                errors.append(f"{prefix}.by_category must be an object")
-            if isinstance(m.get("clips"), list):
-                for c_idx, clip in enumerate(m["clips"]):
-                    _require_keys(clip, _REQUIRED_CLIP_KEYS, f"{prefix}.clips[{c_idx}]", errors)
-            else:
-                errors.append(f"{prefix}.clips must be a list")
-
-    _scan_sensitive_strings(payload, "$", errors)
-    return errors
-
-
-def validate_results_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Validate a ``results.json`` payload against ``SCHEMA.md``; raise ``ValueError`` on failure."""
-    errors = find_payload_errors(payload)
-    if errors:
-        raise ValueError("Invalid benchmark results payload: " + "; ".join(errors[:8]))
-    return payload
+__all__ = [
+    "ALLOWED_CATEGORIES",
+    "ALLOWED_ENGINES",
+    "ALLOWED_LANGUAGES",
+    "EXPECTED_SAMPLE_RATE",
+    "PRIVACY_PATTERNS",
+    "SAFE_ID_RE",
+    "SCHEMA_VERSION",
+    "BenchmarkReport",
+    "ModelSpec",
+    "PromptClip",
+    "build_dataset_summary",
+    "check_privacy_decoded",
+    "compute_dataset_fingerprint",
+    "compute_model_config_fingerprint",
+    "find_payload_errors",
+    "load_dataset",
+    "load_models_catalog",
+    "parse_minimal_yaml",
+    "validate_clip_id",
+    "validate_results_payload",
+]

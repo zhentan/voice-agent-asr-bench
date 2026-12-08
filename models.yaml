@@ -37,13 +37,13 @@ models:
 
   - model_id: faster-whisper-turbo
     display_name: Faster-Whisper large-v3-turbo
-    hf_repo: Systran/faster-whisper-large-v3-turbo
+    hf_repo: mobiuslabsgmbh/faster-whisper-large-v3-turbo
     engine: faster-whisper
     precision: fp16
     transcript_mode: verbatim
     enabled: true
     engine_args:
-      model_name: large-v3-turbo
+      model_name: mobiuslabsgmbh/faster-whisper-large-v3-turbo
       device: cuda
       compute_type: float16
       language: null
