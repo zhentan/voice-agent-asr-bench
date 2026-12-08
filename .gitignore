@@ -3,7 +3,7 @@
 .audit/
 .tf527/
 local_results/
-data/
+/data/
 recordings/
 dist/
 build/
