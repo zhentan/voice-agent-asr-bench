@@ -36,12 +36,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 1.33,
+        "mer_pct": 1.3,
         "code_switch_retention_pct": 100.0,
-        "tech_term_hit_pct": 95.0,
-        "p50_ms": 148.2,
-        "p95_ms": 193.4,
-        "mean_ms": 150.0,
+        "tech_term_hit_pct": 95.45,
+        "p50_ms": 148.9,
+        "p95_ms": 195.2,
+        "mean_ms": 150.3,
         "rtfx": 29.9
       },
       "by_category": {
@@ -50,35 +50,40 @@
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 148.2
+          "p50_ms": 148.9,
+          "p95_ms": 156.2
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 141.1
+          "p50_ms": 140.6,
+          "p95_ms": 147.6
         },
         "code_switch": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 160.8
+          "p50_ms": 160.8,
+          "p95_ms": 168.5
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 111.0
+          "p50_ms": 111.2,
+          "p95_ms": 118.0
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
-          "mer_pct": 5.13,
+          "mer_pct": 4.88,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 188.8
+          "p50_ms": 189.8,
+          "p95_ms": 204.6
         }
       },
       "clips": [
@@ -163,8 +168,8 @@
           "hypothesis": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "mer_pct": 0.0,
           "code_switch_retained": true,
-          "term_hits": 3,
-          "term_total": 3,
+          "term_hits": 4,
+          "term_total": 4,
           "p50_ms": 162.7,
           "latencies_ms": [
             158.4,
@@ -199,8 +204,8 @@
           "hypothesis": "Stop recording and say bye.",
           "mer_pct": 0.0,
           "code_switch_retained": null,
-          "term_hits": 1,
-          "term_total": 1,
+          "term_hits": 2,
+          "term_total": 2,
           "p50_ms": 108.5,
           "latencies_ms": [
             104.2,
@@ -280,12 +285,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 4.0,
+        "mer_pct": 1.95,
         "code_switch_retention_pct": 100.0,
-        "tech_term_hit_pct": 85.0,
-        "p50_ms": 93.0,
-        "p95_ms": 121.2,
-        "mean_ms": 93.8,
+        "tech_term_hit_pct": 86.36,
+        "p50_ms": 94.2,
+        "p95_ms": 121.8,
+        "mean_ms": 94.1,
         "rtfx": 47.8
       },
       "by_category": {
@@ -294,35 +299,40 @@
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 93.0
+          "p50_ms": 93.2,
+          "p95_ms": 98.1
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 2.38,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 87.4
+          "p50_ms": 87.7,
+          "p95_ms": 93.7
         },
         "code_switch": {
           "clip_count": 2,
-          "mer_pct": 12.12,
+          "mer_pct": 2.86,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 83.3,
-          "p50_ms": 100.8
+          "tech_term_hit_pct": 85.71,
+          "p50_ms": 100.8,
+          "p95_ms": 107.8
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 7.69,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 50.0,
-          "p50_ms": 69.7
+          "tech_term_hit_pct": 66.67,
+          "p50_ms": 69.7,
+          "p95_ms": 74.9
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 118.3
+          "p50_ms": 118.5,
+          "p95_ms": 129.0
         }
       },
       "clips": [
@@ -405,10 +415,10 @@
           "duration_s": 5.1,
           "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "hypothesis": "把 vLLM 的 max model len 调小一点，避免 RTX 3090 显存 OOM。",
-          "mer_pct": 20.0,
+          "mer_pct": 0.0,
           "code_switch_retained": true,
-          "term_hits": 2,
-          "term_total": 3,
+          "term_hits": 3,
+          "term_total": 4,
           "p50_ms": 102.4,
           "latencies_ms": [
             98.2,
@@ -443,8 +453,8 @@
           "hypothesis": "Stop recording and say buy.",
           "mer_pct": 20.0,
           "code_switch_retained": null,
-          "term_hits": 0,
-          "term_total": 1,
+          "term_hits": 1,
+          "term_total": 2,
           "p50_ms": 67.8,
           "latencies_ms": [
             64.3,
@@ -524,12 +534,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 2.67,
+        "mer_pct": 2.6,
         "code_switch_retention_pct": 100.0,
-        "tech_term_hit_pct": 90.0,
-        "p50_ms": 223.1,
-        "p95_ms": 288.9,
-        "mean_ms": 222.8,
+        "tech_term_hit_pct": 90.91,
+        "p50_ms": 223.6,
+        "p95_ms": 289.1,
+        "mean_ms": 223.7,
         "rtfx": 20.2
       },
       "by_category": {
@@ -538,35 +548,40 @@
           "mer_pct": 4.35,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 223.1
+          "p50_ms": 223.6,
+          "p95_ms": 236.5
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 208.1
+          "p50_ms": 208.1,
+          "p95_ms": 219.8
         },
         "code_switch": {
           "clip_count": 2,
-          "mer_pct": 3.03,
+          "mer_pct": 2.86,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 83.3,
-          "p50_ms": 242.4
+          "tech_term_hit_pct": 85.71,
+          "p50_ms": 242.4,
+          "p95_ms": 258.0
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 158.4
+          "p50_ms": 158.8,
+          "p95_ms": 170.5
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
-          "mer_pct": 5.13,
+          "mer_pct": 4.88,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 281.8
+          "p50_ms": 283.5,
+          "p95_ms": 304.2
         }
       },
       "clips": [
@@ -649,10 +664,10 @@
           "duration_s": 5.1,
           "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "hypothesis": "把 VLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
-          "mer_pct": 6.67,
+          "mer_pct": 5.88,
           "code_switch_retained": true,
-          "term_hits": 2,
-          "term_total": 3,
+          "term_hits": 3,
+          "term_total": 4,
           "p50_ms": 245.6,
           "latencies_ms": [
             238.1,
@@ -687,8 +702,8 @@
           "hypothesis": "Stop recording and say bye.",
           "mer_pct": 0.0,
           "code_switch_retained": null,
-          "term_hits": 1,
-          "term_total": 1,
+          "term_hits": 2,
+          "term_total": 2,
           "p50_ms": 154.0,
           "latencies_ms": [
             148.6,
@@ -739,7 +754,7 @@
           "duration_s": 6.9,
           "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
           "hypothesis": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1 的 tag。",
-          "mer_pct": 4.55,
+          "mer_pct": 4.17,
           "code_switch_retained": true,
           "term_hits": 1,
           "term_total": 2,
@@ -755,7 +770,7 @@
     {
       "model_id": "faster-whisper-large-v3-turbo",
       "display_name": "Whisper Large v3 Turbo",
-      "hf_repo": "Systran/faster-whisper-large-v3-turbo",
+      "hf_repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
       "engine": "faster-whisper",
       "engine_version": "1.1.1",
       "precision": "int8_float16",
@@ -768,12 +783,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 10.67,
+        "mer_pct": 9.74,
         "code_switch_retention_pct": 75.0,
-        "tech_term_hit_pct": 80.0,
-        "p50_ms": 132.4,
-        "p95_ms": 177.8,
-        "mean_ms": 135.4,
+        "tech_term_hit_pct": 81.82,
+        "p50_ms": 134.1,
+        "p95_ms": 179.4,
+        "mean_ms": 136.2,
         "rtfx": 33.2
       },
       "by_category": {
@@ -782,35 +797,40 @@
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 131.2
+          "p50_ms": 131.9,
+          "p95_ms": 140.2
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 2.38,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 128.7
+          "p50_ms": 128.7,
+          "p95_ms": 137.4
         },
         "code_switch": {
           "clip_count": 2,
-          "mer_pct": 36.36,
+          "mer_pct": 31.43,
           "code_switch_retention_pct": 50.0,
-          "tech_term_hit_pct": 83.3,
-          "p50_ms": 149.8
+          "tech_term_hit_pct": 85.71,
+          "p50_ms": 149.8,
+          "p95_ms": 161.5
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 7.69,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 50.0,
-          "p50_ms": 95.2
+          "tech_term_hit_pct": 66.67,
+          "p50_ms": 95.7,
+          "p95_ms": 103.6
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
-          "mer_pct": 5.13,
+          "mer_pct": 4.88,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 172.2
+          "p50_ms": 172.2,
+          "p95_ms": 188.2
         }
       },
       "clips": [
@@ -893,10 +913,10 @@
           "duration_s": 5.1,
           "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "hypothesis": "Make vLLM max model len smaller to avoid RTX 3090 OOM.",
-          "mer_pct": 73.33,
+          "mer_pct": 58.82,
           "code_switch_retained": false,
-          "term_hits": 2,
-          "term_total": 3,
+          "term_hits": 3,
+          "term_total": 4,
           "p50_ms": 152.0,
           "latencies_ms": [
             146.2,
@@ -931,8 +951,8 @@
           "hypothesis": "Stop recording and say bye.",
           "mer_pct": 0.0,
           "code_switch_retained": null,
-          "term_hits": 1,
-          "term_total": 1,
+          "term_hits": 2,
+          "term_total": 2,
           "p50_ms": 92.1,
           "latencies_ms": [
             88.5,
@@ -983,7 +1003,7 @@
           "duration_s": 6.9,
           "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
           "hypothesis": "先跑一遍 pie test 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
-          "mer_pct": 9.09,
+          "mer_pct": 8.33,
           "code_switch_retained": true,
           "term_hits": 1,
           "term_total": 2,
@@ -1012,12 +1032,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 9.33,
+        "mer_pct": 7.14,
         "code_switch_retention_pct": 100.0,
-        "tech_term_hit_pct": 65.0,
-        "p50_ms": 58.1,
-        "p95_ms": 82.8,
-        "mean_ms": 59.1,
+        "tech_term_hit_pct": 68.18,
+        "p50_ms": 58.2,
+        "p95_ms": 83.2,
+        "mean_ms": 59.4,
         "rtfx": 76.0
       },
       "by_category": {
@@ -1026,35 +1046,40 @@
           "mer_pct": 17.39,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 58.1
+          "p50_ms": 58.2,
+          "p95_ms": 63.2
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 52.4
+          "p50_ms": 52.4,
+          "p95_ms": 56.9
         },
         "code_switch": {
           "clip_count": 2,
-          "mer_pct": 18.18,
+          "mer_pct": 8.57,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 50.0,
-          "p50_ms": 64.7
+          "tech_term_hit_pct": 57.14,
+          "p50_ms": 64.7,
+          "p95_ms": 70.1
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 7.69,
           "code_switch_retention_pct": 100.0,
-          "tech_term_hit_pct": 50.0,
-          "p50_ms": 40.0
+          "tech_term_hit_pct": 66.67,
+          "p50_ms": 40.1,
+          "p95_ms": 44.1
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
-          "mer_pct": 7.69,
+          "mer_pct": 7.32,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 50.0,
-          "p50_ms": 80.2
+          "p50_ms": 80.5,
+          "p95_ms": 88.5
         }
       },
       "clips": [
@@ -1137,10 +1162,10 @@
           "duration_s": 5.1,
           "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "hypothesis": "把 vlm 的 max model len 调小一点 避免 rtx 3090 显存 oom",
-          "mer_pct": 26.67,
+          "mer_pct": 5.88,
           "code_switch_retained": true,
-          "term_hits": 1,
-          "term_total": 3,
+          "term_hits": 2,
+          "term_total": 4,
           "p50_ms": 65.8,
           "latencies_ms": [
             62.4,
@@ -1175,8 +1200,8 @@
           "hypothesis": "stop recording and say buy",
           "mer_pct": 20.0,
           "code_switch_retained": null,
-          "term_hits": 0,
-          "term_total": 1,
+          "term_hits": 1,
+          "term_total": 2,
           "p50_ms": 38.9,
           "latencies_ms": [
             36.4,
@@ -1256,12 +1281,12 @@
       "status": "ok",
       "error": null,
       "metrics": {
-        "mer_pct": 9.33,
+        "mer_pct": 9.09,
         "code_switch_retention_pct": 75.0,
-        "tech_term_hit_pct": 95.0,
-        "p50_ms": 261.4,
-        "p95_ms": 328.3,
-        "mean_ms": 262.1,
+        "tech_term_hit_pct": 95.45,
+        "p50_ms": 266.1,
+        "p95_ms": 329.8,
+        "mean_ms": 263.4,
         "rtfx": 17.1
       },
       "by_category": {
@@ -1270,35 +1295,40 @@
           "mer_pct": 0.0,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 259.8
+          "p50_ms": 259.8,
+          "p95_ms": 275.0
         },
         "zh_code": {
           "clip_count": 2,
           "mer_pct": 2.38,
           "code_switch_retention_pct": null,
           "tech_term_hit_pct": 75.0,
-          "p50_ms": 256.2
+          "p50_ms": 256.2,
+          "p95_ms": 271.4
         },
         "code_switch": {
           "clip_count": 2,
-          "mer_pct": 39.39,
+          "mer_pct": 37.14,
           "code_switch_retention_pct": 50.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 282.4
+          "p50_ms": 282.4,
+          "p95_ms": 299.4
         },
         "short_commands": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 193.3
+          "p50_ms": 193.8,
+          "p95_ms": 206.8
         },
         "multi_sentence_pauses": {
           "clip_count": 2,
           "mer_pct": 0.0,
           "code_switch_retention_pct": 100.0,
           "tech_term_hit_pct": 100.0,
-          "p50_ms": 318.8
+          "p50_ms": 319.2,
+          "p95_ms": 348.2
         }
       },
       "clips": [
@@ -1383,8 +1413,8 @@
           "hypothesis": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
           "mer_pct": 0.0,
           "code_switch_retained": true,
-          "term_hits": 3,
-          "term_total": 3,
+          "term_hits": 4,
+          "term_total": 4,
           "p50_ms": 285.0,
           "latencies_ms": [
             274.2,
@@ -1419,8 +1449,8 @@
           "hypothesis": "Stop recording and say bye.",
           "mer_pct": 0.0,
           "code_switch_retained": null,
-          "term_hits": 1,
-          "term_total": 1,
+          "term_hits": 2,
+          "term_total": 2,
           "p50_ms": 189.2,
           "latencies_ms": [
             182.4,
