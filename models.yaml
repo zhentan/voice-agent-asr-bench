@@ -1,0 +1,104 @@
+# Declarative ASR model catalog conforming to SCHEMA.md section 3.
+# Allowed engines: vllm, transformers, faster-whisper, onnx-asr, docker-vllm
+
+models:
+  - model_id: qwen3-asr-0.6b
+    display_name: Qwen3-ASR 0.6B
+    hf_repo: Qwen/Qwen3-ASR-0.6B
+    engine: vllm
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      max_model_len: 4096
+      gpu_memory_utilization: 0.35
+
+  - model_id: qwen3-asr-1.7b
+    display_name: Qwen3-ASR 1.7B
+    hf_repo: Qwen/Qwen3-ASR-1.7B
+    engine: vllm
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      max_model_len: 4096
+      gpu_memory_utilization: 0.45
+
+  - model_id: glm-asr-nano
+    display_name: GLM-ASR Nano 2512
+    hf_repo: zai-org/GLM-ASR-Nano-2512
+    engine: vllm
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      max_model_len: 4096
+      gpu_memory_utilization: 0.45
+
+  - model_id: faster-whisper-turbo
+    display_name: Faster-Whisper large-v3-turbo
+    hf_repo: Systran/faster-whisper-large-v3-turbo
+    engine: faster-whisper
+    precision: fp16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      model_name: large-v3-turbo
+      device: cuda
+      compute_type: float16
+      language: null
+      beam_size: 5
+      vad_filter: true
+
+  - model_id: cohere-transcribe-2.0
+    display_name: Cohere Transcribe 2.0 (Verbatim)
+    hf_repo: CohereLabs/cohere-transcribe-2.0
+    engine: transformers
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      language: null
+
+  - model_id: cohere-transcribe-2.0-clean
+    display_name: Cohere Transcribe 2.0 (Clean)
+    hf_repo: CohereLabs/cohere-transcribe-2.0
+    engine: transformers
+    precision: bf16
+    transcript_mode: clean
+    enabled: true
+    engine_args:
+      language: null
+
+  - model_id: cohere-transcribe-2.0-nano
+    display_name: Cohere Transcribe 2.0 Nano
+    hf_repo: CohereLabs/cohere-transcribe-2.0-nano
+    engine: transformers
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: true
+    engine_args:
+      language: null
+
+  - model_id: cohere-transcribe-2.0-vllm-docker
+    display_name: Cohere Transcribe 2.0 (vLLM Docker)
+    hf_repo: CohereLabs/cohere-transcribe-2.0
+    engine: docker-vllm
+    precision: bf16
+    transcript_mode: verbatim
+    enabled: false
+    engine_args:
+      image: vllm/vllm-openai:cohere-asr-v2
+      max_model_len: 4096
+      gpu_memory_utilization: 0.45
+
+  - model_id: parakeet-tdt-0.6b-v3
+    display_name: Parakeet TDT 0.6B v3 (ONNX)
+    hf_repo: nvidia/parakeet-tdt-0.6b-v3
+    engine: onnx-asr
+    precision: fp32
+    transcript_mode: verbatim
+    enabled: false
+    engine_args:
+      model_name: nemo-parakeet-tdt-0.6b-v3
+      providers: ["CUDAExecutionProvider", "CPUExecutionProvider"]
