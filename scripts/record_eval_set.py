@@ -9,25 +9,12 @@ Stdlib-only at runtime.
 
 from __future__ import annotations
 
-import argparse
+import argparse, contextlib, errno, fcntl, json, math, os, re, select, shutil, signal, subprocess, sys, tempfile, threading, time, wave
 from array import array
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
-import math
-import os
 from pathlib import Path
-import re
-import select
-import shutil
-import signal
-import subprocess
-import sys
-import tempfile
-import threading
-import time
 from typing import Callable, TextIO
-import wave
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
@@ -37,6 +24,7 @@ DEFAULT_MIN_DURATION_S = 0.2
 DEFAULT_MAX_DURATION_S = 45.0
 DEFAULT_MIN_RMS = 0.003
 DEFAULT_CLIP_THRESHOLD = 0.99
+SESSION_LOCK_NAME = ".record_eval_set.lock"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -202,9 +190,13 @@ def write_wav_s16le(
 def inspect_wav(path: Path, clip_threshold: float = DEFAULT_CLIP_THRESHOLD) -> AudioStats:
     with wave.open(str(path), "rb") as wf:
         channels, sample_width, sample_rate = wf.getnchannels(), wf.getsampwidth(), wf.getframerate()
-        raw = wf.readframes(wf.getnframes())
+        nframes = wf.getnframes()
+        raw = wf.readframes(nframes)
     if sample_width != SAMPLE_WIDTH:
         raise ValueError(f"Expected 16-bit PCM WAV (sampwidth=2), got {sample_width} for {path}")
+    expected_bytes = nframes * channels * sample_width
+    if len(raw) != expected_bytes:
+        raise ValueError(f"Truncated WAV PCM data for {path}: got {len(raw)} bytes, expected {expected_bytes}")
     return compute_pcm_stats(raw, sample_rate=sample_rate, channels=channels, clip_threshold=clip_threshold)
 
 
@@ -404,6 +396,41 @@ def format_prompt_banner(prompt: dict, index: int, total: int) -> str:
     return "\n".join(lines)
 
 
+@contextlib.contextmanager
+def _acquire_session_lock(output_dir: Path):
+    lock_path = output_dir / SESSION_LOCK_NAME
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot open recording session lock {lock_path}: {exc.strerror or exc}") from exc
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if isinstance(exc, BlockingIOError) or exc.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                raise RuntimeError(
+                    f"Recording session already locked ({lock_path}): another recorder is active in this directory."
+                ) from exc
+            raise RuntimeError(f"Failed to acquire session lock ({lock_path}): {exc.strerror or exc}") from exc
+        os.fchmod(fd, 0o600)
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        try:
+            yield lock_path
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
 def run_session(
     prompts: list[dict],
     output_dir: Path,
@@ -426,71 +453,72 @@ def run_session(
         _resolve_session_wav_path(output_dir, f"{pid}.wav")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = output_dir / "manifest.jsonl"
-    entries = load_manifest(manifest_path)
-    recorded_ids = {item["id"] for item in entries}
+    with _acquire_session_lock(output_dir):
+        manifest_path = output_dir / "manifest.jsonl"
+        entries = load_manifest(manifest_path)
+        recorded_ids = {item["id"] for item in entries}
 
-    if record_fn is None:
-        cmd = build_record_command(detect_record_backend("auto"), target)
-        record_fn = lambda: record_pcm_stream(cmd, max_s=max_s, stop_on_enter=True)
-    if play_fn is None:
-        play_fn = lambda wav: subprocess.run(build_play_command(detect_play_backend("auto"), wav), check=False)
+        if record_fn is None:
+            cmd = build_record_command(detect_record_backend("auto"), target)
+            record_fn = lambda: record_pcm_stream(cmd, max_s=max_s, stop_on_enter=True)
+        if play_fn is None:
+            play_fn = lambda wav: subprocess.run(build_play_command(detect_play_backend("auto"), wav), check=False)
 
-    total = len(prompts)
-    for idx, prompt in enumerate(prompts, start=1):
-        prompt_id = prompt["id"]
-        if not overwrite and prompt_id in recorded_ids:
-            continue
-        print(format_prompt_banner(prompt, idx, total), file=out_stream)
-        stage_wav = _resolve_session_wav_path(output_dir, f".take_{prompt_id}.wav")
-        try:
-            while True:
-                ready = input_fn("Press Enter to start recording (or [s]kip / [q]uit): ").strip().lower()
-                if ready == "s":
-                    print(f"Skipped {prompt_id}.", file=out_stream)
-                    break
-                if ready == "q":
-                    print("Quitting session; previously accepted takes are saved.", file=out_stream)
-                    return entries
-                print(f"Recording ({target}, max {max_s:.0f}s)... Press Enter to stop.", file=out_stream)
-                write_wav_s16le(stage_wav, record_fn(), sample_rate=SAMPLE_RATE, channels=CHANNELS)
-                stats = inspect_wav(stage_wav)
-                report = check_audio_quality(stats, min_duration_s, max_duration_s, min_rms)
-                status = "OK" if report.ok else "WARN: " + "; ".join(report.warnings)
-                print(
-                    f"Captured {stats.duration_s:.2f}s | rms={stats.rms:.4f} | "
-                    f"peak={stats.peak:.3f} | clipped={stats.clipped} -> {status}",
-                    file=out_stream,
-                )
+        total = len(prompts)
+        for idx, prompt in enumerate(prompts, start=1):
+            prompt_id = prompt["id"]
+            if not overwrite and prompt_id in recorded_ids:
+                continue
+            print(format_prompt_banner(prompt, idx, total), file=out_stream)
+            stage_wav = _resolve_session_wav_path(output_dir, f".take_{prompt_id}.wav")
+            try:
                 while True:
-                    choice = input_fn("[a]ccept / [r]e-record / [p]lay / [s]kip / [q]uit: ").strip().lower()
-                    if choice == "p":
-                        play_fn(stage_wav)
-                        continue
-                    if choice == "a":
-                        final_wav = _resolve_session_wav_path(output_dir, f"{prompt_id}.wav")
-                        os.replace(stage_wav, final_wav)
-                        os.chmod(final_wav, 0o600)
-                        entry = build_manifest_entry(prompt, final_wav.name, stats, target, speaker_id)
-                        entries = upsert_manifest_entry(entries, entry)
-                        write_manifest_atomic(manifest_path, entries)
-                        recorded_ids.add(prompt_id)
-                        print(f"Saved {final_wav.name} ({len(entries)} total in manifest).", file=out_stream)
+                    ready = input_fn("Press Enter to start recording (or [s]kip / [q]uit): ").strip().lower()
+                    if ready == "s":
+                        print(f"Skipped {prompt_id}.", file=out_stream)
                         break
-                    if choice in {"r", "s", "q"}:
-                        stage_wav.unlink(missing_ok=True)
-                        if choice == "s":
-                            print(f"Skipped {prompt_id}.", file=out_stream)
-                        elif choice == "q":
-                            print("Quitting session; previously accepted takes are saved.", file=out_stream)
-                            return entries
+                    if ready == "q":
+                        print("Quitting session; previously accepted takes are saved.", file=out_stream)
+                        return entries
+                    print(f"Recording ({target}, max {max_s:.0f}s)... Press Enter to stop.", file=out_stream)
+                    write_wav_s16le(stage_wav, record_fn(), sample_rate=SAMPLE_RATE, channels=CHANNELS)
+                    stats = inspect_wav(stage_wav)
+                    report = check_audio_quality(stats, min_duration_s, max_duration_s, min_rms)
+                    status = "OK" if report.ok else "WARN: " + "; ".join(report.warnings)
+                    print(
+                        f"Captured {stats.duration_s:.2f}s | rms={stats.rms:.4f} | "
+                        f"peak={stats.peak:.3f} | clipped={stats.clipped} -> {status}",
+                        file=out_stream,
+                    )
+                    while True:
+                        choice = input_fn("[a]ccept / [r]e-record / [p]lay / [s]kip / [q]uit: ").strip().lower()
+                        if choice == "p":
+                            play_fn(stage_wav)
+                            continue
+                        if choice == "a":
+                            final_wav = _resolve_session_wav_path(output_dir, f"{prompt_id}.wav")
+                            os.replace(stage_wav, final_wav)
+                            os.chmod(final_wav, 0o600)
+                            entry = build_manifest_entry(prompt, final_wav.name, stats, target, speaker_id)
+                            entries = upsert_manifest_entry(entries, entry)
+                            write_manifest_atomic(manifest_path, entries)
+                            recorded_ids.add(prompt_id)
+                            print(f"Saved {final_wav.name} ({len(entries)} total in manifest).", file=out_stream)
+                            break
+                        if choice in {"r", "s", "q"}:
+                            stage_wav.unlink(missing_ok=True)
+                            if choice == "s":
+                                print(f"Skipped {prompt_id}.", file=out_stream)
+                            elif choice == "q":
+                                print("Quitting session; previously accepted takes are saved.", file=out_stream)
+                                return entries
+                            break
+                        print("Please enter a, r, p, s, or q.", file=out_stream)
+                    if choice in {"a", "s"}:
                         break
-                    print("Please enter a, r, p, s, or q.", file=out_stream)
-                if choice in {"a", "s"}:
-                    break
-        finally:
-            stage_wav.unlink(missing_ok=True)
-    return entries
+            finally:
+                stage_wav.unlink(missing_ok=True)
+        return entries
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -511,26 +539,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    prompts = load_prompts(args.prompts)
-    if args.category:
-        prompts = [p for p in prompts if p.get("category") == args.category]
-        if not prompts:
-            print(f"No prompts matched category '{args.category}'.", file=sys.stderr)
-            return 1
-    rec_cmd = build_record_command(detect_record_backend(args.backend), args.target)
-    run_session(
-        prompts=prompts,
-        output_dir=args.output,
-        target=args.target,
-        speaker_id=args.speaker_id,
-        max_s=args.max_s,
-        min_duration_s=args.min_duration_s,
-        max_duration_s=max(DEFAULT_MAX_DURATION_S, args.max_s),
-        min_rms=args.min_rms,
-        overwrite=args.overwrite,
-        record_fn=lambda: record_pcm_stream(rec_cmd, max_s=args.max_s, stop_on_enter=True),
-        play_fn=lambda wav: subprocess.run(build_play_command(detect_play_backend(args.player), wav), check=False),
-    )
+    try:
+        prompts = load_prompts(args.prompts)
+        if args.category:
+            prompts = [p for p in prompts if p.get("category") == args.category]
+            if not prompts:
+                print(f"No prompts matched category '{args.category}'.", file=sys.stderr)
+                return 1
+        rec_cmd = build_record_command(detect_record_backend(args.backend), args.target)
+        run_session(
+            prompts=prompts, output_dir=args.output, target=args.target, speaker_id=args.speaker_id,
+            max_s=args.max_s, min_duration_s=args.min_duration_s,
+            max_duration_s=max(DEFAULT_MAX_DURATION_S, args.max_s), min_rms=args.min_rms, overwrite=args.overwrite,
+            record_fn=lambda: record_pcm_stream(rec_cmd, max_s=args.max_s, stop_on_enter=True),
+            play_fn=lambda wav: subprocess.run(build_play_command(detect_play_backend(args.player), wav), check=False),
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     return 0
 
 
