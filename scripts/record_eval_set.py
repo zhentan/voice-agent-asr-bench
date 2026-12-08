@@ -17,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import signal
@@ -36,6 +37,7 @@ DEFAULT_MIN_DURATION_S = 0.2
 DEFAULT_MAX_DURATION_S = 45.0
 DEFAULT_MIN_RMS = 0.003
 DEFAULT_CLIP_THRESHOLD = 0.99
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 @dataclass(frozen=True)
@@ -70,8 +72,46 @@ def _read_jsonl(path: Path, required_keys: tuple[str, ...], label: str) -> list[
     return items
 
 
+def validate_prompt_id(prompt_id: object) -> str:
+    if (
+        not isinstance(prompt_id, str)
+        or not SAFE_ID_RE.fullmatch(prompt_id)
+        or ".." in prompt_id
+        or "/" in prompt_id
+        or "\\" in prompt_id
+        or prompt_id.startswith(".")
+    ):
+        raise ValueError(
+            f"Unsafe prompt id {prompt_id!r}: must match {SAFE_ID_RE.pattern} with no '..' or path separators"
+        )
+    return prompt_id
+
+
+def validate_prompts(prompts: list[dict]) -> list[dict]:
+    seen_ids: set[str] = set()
+    for idx, prompt in enumerate(prompts, start=1):
+        if not isinstance(prompt, dict):
+            raise ValueError(f"Invalid prompt entry #{idx}: expected JSON object")
+        pid = validate_prompt_id(prompt.get("id"))
+        if pid in seen_ids:
+            raise ValueError(f"Duplicate prompt id: {pid!r}")
+        seen_ids.add(pid)
+    return prompts
+
+
+def _resolve_session_wav_path(output_dir: Path, filename: str) -> Path:
+    root = output_dir.resolve()
+    candidate = output_dir / filename
+    if candidate.is_symlink():
+        raise ValueError(f"Refusing to write through symlink in output directory: {filename!r}")
+    resolved = candidate.resolve()
+    if resolved.parent != root or not resolved.is_relative_to(root):
+        raise ValueError(f"Resolved output WAV path escapes output directory: {filename!r}")
+    return resolved
+
+
 def load_prompts(path: Path) -> list[dict]:
-    return _read_jsonl(path, ("id", "text"), "prompt")
+    return validate_prompts(_read_jsonl(path, ("id", "text"), "prompt"))
 
 
 def load_manifest(path: Path) -> list[dict]:
@@ -379,6 +419,12 @@ def run_session(
     input_fn: Callable[[str], str] = input,
     out_stream: TextIO = sys.stdout,
 ) -> list[dict]:
+    validate_prompts(prompts)
+    for prompt in prompts:
+        pid = prompt["id"]
+        _resolve_session_wav_path(output_dir, f".take_{pid}.wav")
+        _resolve_session_wav_path(output_dir, f"{pid}.wav")
+
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "manifest.jsonl"
     entries = load_manifest(manifest_path)
@@ -396,7 +442,7 @@ def run_session(
         if not overwrite and prompt_id in recorded_ids:
             continue
         print(format_prompt_banner(prompt, idx, total), file=out_stream)
-        stage_wav = output_dir / f".take_{prompt_id}.wav"
+        stage_wav = _resolve_session_wav_path(output_dir, f".take_{prompt_id}.wav")
         try:
             while True:
                 ready = input_fn("Press Enter to start recording (or [s]kip / [q]uit): ").strip().lower()
@@ -422,7 +468,7 @@ def run_session(
                         play_fn(stage_wav)
                         continue
                     if choice == "a":
-                        final_wav = output_dir / f"{prompt_id}.wav"
+                        final_wav = _resolve_session_wav_path(output_dir, f"{prompt_id}.wav")
                         os.replace(stage_wav, final_wav)
                         os.chmod(final_wav, 0o600)
                         entry = build_manifest_entry(prompt, final_wav.name, stats, target, speaker_id)

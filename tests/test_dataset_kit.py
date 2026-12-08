@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import tempfile
 import unicodedata
@@ -29,37 +30,35 @@ HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
 ASCII_WORD_RE = re.compile(r"[A-Za-z]+")
 
 
-def make_sine_pcm(
-    duration_s: float = 1.0,
-    amplitude: float = 0.25,
-    freq_hz: float = 440.0,
-    sample_rate: int = 16000,
-) -> bytes:
+def make_sine_pcm(duration_s: float = 1.0, amplitude: float = 0.25, freq_hz: float = 440.0, sample_rate: int = 16000) -> bytes:
     n_samples = int(duration_s * sample_rate)
     scale = int(max(0.0, min(1.0, amplitude)) * 32767)
-    samples = array(
-        "h",
-        (int(scale * math.sin(2.0 * math.pi * freq_hz * i / sample_rate)) for i in range(n_samples)),
-    )
+    samples = array("h", (int(scale * math.sin(2.0 * math.pi * freq_hz * i / sample_rate)) for i in range(n_samples)))
     if sys.byteorder != "little":
         samples.byteswap()
     return samples.tobytes()
 
 
-def write_custom_wav(
-    path: Path,
-    pcm_bytes: bytes,
-    *,
-    sample_rate: int = 16000,
-    channels: int = 1,
-    sample_width: int = 2,
-) -> Path:
+def write_custom_wav(path: Path, pcm_bytes: bytes, *, sample_rate: int = 16000, channels: int = 1, sample_width: int = 2) -> Path:
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(channels)
         wf.setsampwidth(sample_width)
         wf.setframerate(sample_rate)
         wf.writeframes(pcm_bytes)
     return path
+
+
+def append_riff_info_chunk(path: Path, artist: str, comment: str) -> None:
+    def _subchunk(tag: bytes, text: str) -> bytes:
+        payload = text.encode("utf-8") + b"\x00"
+        pad = b"\x00" if len(payload) % 2 else b""
+        return tag + struct.pack("<I", len(payload)) + payload + pad
+
+    info = _subchunk(b"IART", artist) + _subchunk(b"ICMT", comment)
+    list_chunk = b"LIST" + struct.pack("<I", 4 + len(info)) + b"INFO" + info
+    raw = path.read_bytes()
+    combined = raw + (b"\x00" if len(raw) % 2 else b"") + list_chunk
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(combined) - 8) + combined[8:])
 
 
 class TestPromptScript(unittest.TestCase):
@@ -119,34 +118,13 @@ class TestPromptScript(unittest.TestCase):
             all_texts.append(item["text"])
 
         corpus = "\n".join(all_texts)
-        for required_term in (
-            "git rebase",
-            "cargo clippy",
-            "vLLM",
-            "tool calling",
-            "Raspberry Pi 5",
-            "systemd",
-            "PipeWire",
-            "Docker",
-            "PR",
-            "tmux",
-            "pytest",
-            "CUDA",
-            "Smart Turn",
-            "Kubernetes",
-            "SQLite",
-            "JSONL",
-            "WebSocket",
-            "Bye.",
-            "Let's try bye.",
-            "End conversation.",
-            "Cancel.",
-            "Stop.",
-            "Status.",
-            "New chat.",
-            "结束对话。",
-            "查看状态。",
-        ):
+        required_terms = (
+            "git rebase", "cargo clippy", "vLLM", "tool calling", "Raspberry Pi 5", "systemd",
+            "PipeWire", "Docker", "PR", "tmux", "pytest", "CUDA", "Smart Turn", "Kubernetes",
+            "SQLite", "JSONL", "WebSocket", "Bye.", "Let's try bye.", "End conversation.",
+            "Cancel.", "Stop.", "Status.", "New chat.", "结束对话。", "查看状态。",
+        )
+        for required_term in required_terms:
             self.assertIn(required_term, corpus, f"Missing required phrase/term: {required_term}")
 
 
@@ -249,14 +227,9 @@ class TestRecordEvalSet(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "session"
             entries = rec.run_session(
-                prompts=prompts,
-                output_dir=out_dir,
-                target="openrayneo.channel1",
-                speaker_id="speaker_01",
-                record_fn=lambda: next(take_iter),
-                play_fn=lambda p: played.append(p),
-                input_fn=lambda _msg: next(answers),
-                out_stream=buf,
+                prompts=prompts, output_dir=out_dir, target="openrayneo.channel1", speaker_id="speaker_01",
+                record_fn=lambda: next(take_iter), play_fn=lambda p: played.append(p),
+                input_fn=lambda _msg: next(answers), out_stream=buf,
             )
             self.assertEqual(len(played), 1)
             self.assertEqual([e["id"] for e in entries], [prompts[0]["id"], prompts[2]["id"]])
@@ -271,13 +244,9 @@ class TestRecordEvalSet(unittest.TestCase):
             # Resume run skips already-accepted prompts 1 & 3, records only prompt 2.
             resume_answers = iter(["", "a"])
             resumed = rec.run_session(
-                prompts=prompts,
-                output_dir=out_dir,
-                target="openrayneo.channel1",
-                record_fn=lambda: make_sine_pcm(duration_s=0.6, amplitude=0.25),
-                play_fn=lambda _p: None,
-                input_fn=lambda _msg: next(resume_answers),
-                out_stream=io.StringIO(),
+                prompts=prompts, output_dir=out_dir, target="openrayneo.channel1",
+                record_fn=lambda: make_sine_pcm(duration_s=0.6, amplitude=0.25), play_fn=lambda _p: None,
+                input_fn=lambda _msg: next(resume_answers), out_stream=io.StringIO(),
             )
             self.assertEqual(len(resumed), 3)
             self.assertEqual({e["id"] for e in resumed}, {p["id"] for p in prompts})
@@ -285,42 +254,62 @@ class TestRecordEvalSet(unittest.TestCase):
             # Overwrite updates prompt 1 in place without creating duplicate IDs.
             overwrite_answers = iter(["", "a", "q"])
             updated = rec.run_session(
-                prompts=prompts,
-                output_dir=out_dir,
-                overwrite=True,
-                record_fn=lambda: make_sine_pcm(duration_s=1.25, amplitude=0.35),
-                play_fn=lambda _p: None,
-                input_fn=lambda _msg: next(overwrite_answers),
-                out_stream=io.StringIO(),
+                prompts=prompts, output_dir=out_dir, overwrite=True,
+                record_fn=lambda: make_sine_pcm(duration_s=1.25, amplitude=0.35), play_fn=lambda _p: None,
+                input_fn=lambda _msg: next(overwrite_answers), out_stream=io.StringIO(),
             )
             self.assertEqual(len(updated), 3)
             by_id = {e["id"]: e for e in updated}
             self.assertAlmostEqual(by_id[prompts[0]["id"]]["duration_s"], 1.25, places=3)
 
+    def test_rejects_unsafe_duplicate_ids_and_symlink_escape_before_writing(self) -> None:
+        base_prompt = rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")[0]
+        called = False
+
+        def _never_record() -> bytes:
+            nonlocal called
+            called = True
+            return make_sine_pcm(duration_s=0.5, amplitude=0.2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, bad_id in enumerate(("../escape", "foo/bar", r"foo\bar", ".hidden", "a..b", "ok\n", "a" * 129, "")):
+                bad_prompt = {**base_prompt, "id": bad_id}
+                out_dir = root / f"bad_{idx}"
+                with self.assertRaises(ValueError):
+                    rec.run_session([bad_prompt], out_dir, record_fn=_never_record, play_fn=lambda _p: None, input_fn=lambda _m: "")
+                self.assertFalse(out_dir.exists(), f"Output dir created for unsafe id {bad_id!r}")
+                pfile = root / f"prompts_{idx}.jsonl"
+                pfile.write_text(json.dumps(bad_prompt) + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    rec.load_prompts(pfile)
+
+            dup_dir = root / "dup_session"
+            with self.assertRaises(ValueError):
+                rec.run_session([base_prompt, dict(base_prompt)], dup_dir, record_fn=_never_record, play_fn=lambda _p: None, input_fn=lambda _m: "")
+            self.assertFalse(dup_dir.exists())
+
+            sym_dir = root / "sym_session"
+            sym_dir.mkdir()
+            outside = root / "outside.wav"
+            outside.write_bytes(b"keep")
+            (sym_dir / f"{base_prompt['id']}.wav").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                rec.run_session([base_prompt], sym_dir, record_fn=_never_record, play_fn=lambda _p: None, input_fn=lambda _m: "")
+            self.assertEqual(outside.read_bytes(), b"keep")
+            self.assertFalse(called)
+
 
 class TestPackageHfDataset(unittest.TestCase):
     def _build_valid_session(self, session_dir: Path) -> list[dict]:
         session_dir.mkdir(parents=True, exist_ok=True)
-        prompts = [
-            rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")[0],
-            rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")[24],
-            rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")[48],
-        ]
+        all_prompts = rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")
         entries: list[dict] = []
-        for idx, prompt in enumerate(prompts, start=1):
+        for idx, prompt in enumerate((all_prompts[0], all_prompts[24], all_prompts[48]), start=1):
             wav_name = f"{prompt['id']}.wav"
             wav_path = session_dir / wav_name
             rec.write_wav_s16le(wav_path, make_sine_pcm(duration_s=0.5 * idx, amplitude=0.3))
-            stats = rec.inspect_wav(wav_path)
-            entries.append(
-                rec.build_manifest_entry(
-                    prompt=prompt,
-                    wav_name=wav_name,
-                    stats=stats,
-                    mic="openrayneo.channel1",
-                    speaker_id="speaker_01",
-                )
-            )
+            entries.append(rec.build_manifest_entry(prompt, wav_name, rec.inspect_wav(wav_path), "openrayneo.channel1", "speaker_01"))
         rec.write_manifest_atomic(session_dir / "manifest.jsonl", entries)
         return entries
 
@@ -386,12 +375,117 @@ class TestPackageHfDataset(unittest.TestCase):
             self.assertEqual(val["clip_count"], 3)
             self.assertFalse(out_dir.exists())
 
+            stale_shard = out_dir / "data" / "test-00000-of-00001.parquet"
+            stale_shard.parent.mkdir(parents=True, exist_ok=True)
+            stale_shard.write_bytes(b"PAR1stale")
+
             fb = pkg.package_dataset(session_dir, out_dir, export_format="jsonl")
             self.assertEqual(fb["format"], "jsonl")
-            jsonl_file = out_dir / "data" / "test.jsonl"
-            self.assertTrue(jsonl_file.exists())
-            readme = out_dir / "README.md"
-            self.assertEqual(pkg.verify_dataset_card(readme.read_text(encoding="utf-8")), [])
+            self.assertTrue(fb["metadata_only"])
+            self.assertTrue((out_dir / "metadata_only.jsonl").exists())
+            self.assertFalse((out_dir / "data" / "test.jsonl").exists())
+            self.assertFalse(stale_shard.exists())
+            readme_text = (out_dir / "README.md").read_text(encoding="utf-8")
+            self.assertEqual(pkg.verify_dataset_card(readme_text, metadata_only=True), [])
+            self.assertTrue(pkg.verify_dataset_card(readme_text, metadata_only=False))
+            self.assertIn("metadata-only", readme_text.lower())
+            self.assertNotIn("data_files:", readme_text)
+            self.assertNotIn("data/test-*", readme_text)
+            self.assertNotIn("configs:", readme_text)
+
+    def test_privacy_rejects_paths_and_secrets_without_echoing_values(self) -> None:
+        secrets = [
+            ("/mnt/recordings/alice/clip.wav", "reference", "unix_host_path"),
+            ("/mnt/recordings/secret_path.wav", "wav", "unix_host_path"),
+            ("/tmp/private_take.wav", "mic", "unix_host_path"),
+            ("/var/lib/private/take", "mic", "unix_host_path"),
+            ("/root/.cache/take", "mic", "unix_host_path"),
+            (r"C:\Users\alice\clip.wav", "reference", "windows_drive_path"),
+            ("sk-proj-SuperSecretKey987654", "reference", "api_key"),
+            ("sk-SecretIdToken987654", "id", "api_key"),
+            ("AIzaSySuperSecretApiKey12345", "reference", "api_key"),
+            ("hf_SuperSecretHfTok12345", "reference", "hf_token"),
+            ("ghp_SuperSecretGhTok12345", "reference", "github_token"),
+            ("gho_SuperSecretOauth12345", "reference", "github_token"),
+            ("Bearer SuperSecretJwtToken999", "reference", "bearer_token"),
+            ("private.user@example.com", "speaker_id", "email_address"),
+            ("aa:bb:cc:dd:ee:ff", "mic", "mac_address"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for idx, (secret, field, expected_rule) in enumerate(secrets):
+                d = Path(tmp) / f"leak_{idx}"
+                entries = self._build_valid_session(d)
+                entries[0][field] = secret
+                rec.write_manifest_atomic(d / "manifest.jsonl", entries)
+                _, errs = pkg.validate_session(d)
+                joined = "\n".join(errs)
+                self.assertIn(expected_rule, joined, f"Missed {expected_rule} for {field}")
+                self.assertNotIn(secret, joined, f"Leaked secret value in diagnostics for {field}: {joined}")
+
+            # JSON-escaped path (\/mnt\/...) and nested dict key secret caught on decoded values without leaking.
+            d_esc = Path(tmp) / "escaped"
+            entries = self._build_valid_session(d_esc)
+            entries[0]["extra"] = {"sk-NestedKeySecret999": "ok"}
+            raw_line = json.dumps(entries[0]).replace(entries[0]["reference"], r"\/mnt\/recordings\/secret99.wav")
+            (d_esc / "manifest.jsonl").write_text(raw_line + "\n", encoding="utf-8")
+            _, errs = pkg.validate_session(d_esc)
+            joined = "\n".join(errs)
+            self.assertIn("unix_host_path", joined)
+            self.assertIn("api_key", joined)
+            self.assertNotIn("secret99.wav", joined)
+            self.assertNotIn("NestedKeySecret999", joined)
+
+    def test_clean_wav_reencode_strips_riff_info_and_overrides_stale_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            session_dir = Path(tmp) / "rec"
+            out_dir = Path(tmp) / "dataset"
+            entries = self._build_valid_session(session_dir)
+
+            # Clip 0: clean quiet signal + appended private RIFF LIST/INFO metadata + bogus manifest stats.
+            wav0 = session_dir / entries[0]["wav"]
+            pcm0 = make_sine_pcm(duration_s=0.6, amplitude=0.25)
+            rec.write_wav_s16le(wav0, pcm0)
+            actual0 = rec.inspect_wav(wav0)
+            append_riff_info_chunk(wav0, artist="Secret Speaker Name", comment="/home/alice/private-studio")
+            self.assertIn(b"Secret Speaker Name", wav0.read_bytes())
+            entries[0].update({"duration_s": 99.0, "rms": 0.999, "peak": 0.999, "clipped": True})
+
+            # Clip 1: clipped signal while manifest falsely claims unclipped.
+            wav1 = session_dir / entries[1]["wav"]
+            rec.write_wav_s16le(wav1, make_sine_pcm(duration_s=0.5, amplitude=1.0))
+            actual1 = rec.inspect_wav(wav1)
+            entries[1].update({"duration_s": 0.2, "rms": 0.01, "peak": 0.02, "clipped": False})
+            rec.write_manifest_atomic(session_dir / "manifest.jsonl", entries)
+
+            records, errs = pkg.validate_session(session_dir)
+            self.assertEqual(errs, [])
+            self.assertAlmostEqual(records[0]["duration_s"], round(actual0.duration_s, 3), places=3)
+            self.assertAlmostEqual(records[0]["rms"], round(actual0.rms, 6), places=6)
+            self.assertAlmostEqual(records[0]["peak"], round(actual0.peak, 6), places=6)
+            self.assertFalse(records[0]["clipped"])
+            self.assertTrue(records[1]["clipped"])
+            self.assertNotIn(b"Secret Speaker Name", records[0]["_clean_wav_bytes"])
+            self.assertNotIn(b"LIST", records[0]["_clean_wav_bytes"])
+
+            if HAS_PYARROW:
+                import pyarrow.parquet as pq
+
+                stale = out_dir / "data" / "test-00001-of-00002.parquet"
+                stale.parent.mkdir(parents=True, exist_ok=True)
+                stale.write_bytes(b"PAR1stale")
+                pkg.package_dataset(session_dir, out_dir, export_format="parquet")
+                self.assertFalse(stale.exists())
+                rows = pq.read_table(out_dir / "data" / "test-00000-of-00001.parquet").to_pylist()
+                embedded = rows[0]["audio"]["bytes"]
+                for forbidden in (b"LIST", b"INFO", b"Secret Speaker Name", b"private-studio"):
+                    self.assertNotIn(forbidden, embedded)
+                with wave.open(io.BytesIO(embedded), "rb") as wf:
+                    self.assertEqual((wf.getnchannels(), wf.getsampwidth(), wf.getframerate()), (1, 2, 16000))
+                    self.assertEqual(wf.readframes(wf.getnframes()), pcm0)
+                self.assertAlmostEqual(rows[0]["rms"], round(actual0.rms, 6), places=6)
+                self.assertAlmostEqual(rows[0]["peak"], round(actual0.peak, 6), places=6)
+                self.assertFalse(rows[0]["clipped"])
+                self.assertTrue(rows[1]["clipped"])
 
     @unittest.skipUnless(HAS_PYARROW, "pyarrow not installed")
     def test_parquet_export_hf_audio_struct_roundtrip(self) -> None:
@@ -428,6 +522,8 @@ class TestPackageHfDataset(unittest.TestCase):
 
             readme_text = (out_dir / "README.md").read_text(encoding="utf-8")
             self.assertEqual(pkg.verify_dataset_card(readme_text), [])
+            self.assertIn("path: data/test-00000-of-00001.parquet", readme_text)
+            self.assertNotIn("data/test-*", readme_text)
             self.assertIn("num_examples: 3", readme_text)
 
 
