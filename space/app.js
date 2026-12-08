@@ -19,18 +19,26 @@
     "docker-vllm": "var(--eng-docker-vllm)",
   };
 
+  function strOr(value, fallback = "—") {
+    return typeof value === "string" && value.trim().length > 0 ? String(value) : fallback;
+  }
+
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
-        if (v !== null && v !== undefined) node.setAttribute(k, String(v));
+        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+          node.setAttribute(k, String(v));
+        }
       }
     }
     for (const child of children) {
       if (child === null || child === undefined) continue;
-      node.appendChild(typeof child === "string" || typeof child === "number"
-        ? document.createTextNode(String(child))
-        : child);
+      if (typeof child === "string" || typeof child === "number") {
+        node.appendChild(document.createTextNode(String(child)));
+      } else if (typeof child === "object" && typeof child.nodeType === "number") {
+        node.appendChild(child);
+      }
     }
     return node;
   }
@@ -95,11 +103,8 @@
   function percentile(values, p) {
     const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
     if (nums.length === 0) return null;
-    const k = (nums.length - 1) * p;
-    const f = Math.floor(k);
-    const c = Math.ceil(k);
-    if (f === c) return nums[f];
-    return nums[f] + (nums[c] - nums[f]) * (k - f);
+    const rank = Math.max(0, Math.min(nums.length - 1, Math.ceil(p * nums.length) - 1));
+    return nums[rank];
   }
 
   function resolveModelMetrics(model, category) {
@@ -119,13 +124,13 @@
     const cat = (model.by_category && model.by_category[category]) || null;
     const catClips = (Array.isArray(model.clips) ? model.clips : []).filter((c) => c && c.category === category);
 
-    let p95 = cat && typeof cat.p95_ms === "number" ? cat.p95_ms : null;
+    let p95 = cat && typeof cat.p95_ms === "number" && Number.isFinite(cat.p95_ms) ? cat.p95_ms : null;
     if (p95 === null && catClips.length > 0) {
       const lats = catClips.flatMap((c) => (Array.isArray(c.latencies_ms) && c.latencies_ms.length ? c.latencies_ms : [c.p50_ms]));
       p95 = percentile(lats, 0.95);
     }
 
-    let rtfx = cat && typeof cat.rtfx === "number" ? cat.rtfx : null;
+    let rtfx = cat && typeof cat.rtfx === "number" && Number.isFinite(cat.rtfx) ? cat.rtfx : null;
     if (rtfx === null && catClips.length > 0) {
       const totalDur = catClips.reduce((acc, c) => acc + (Number.isFinite(c.duration_s) ? c.duration_s : 0), 0);
       const totalLatS = catClips.reduce((acc, c) => acc + (Number.isFinite(c.p50_ms) ? c.p50_ms : 0), 0) / 1000;
@@ -147,12 +152,12 @@
     const m = row.model;
     const mt = row.metrics;
     switch (col) {
-      case "display_name": return m.display_name || m.model_id || null;
-      case "engine": return m.engine || null;
-      case "precision_mode": return `${m.precision || ""} ${m.transcript_mode || ""}`.trim() || null;
-      case "gpu_name": return m.gpu_name || null;
-      case "peak_vram_mib": return typeof m.peak_vram_mib === "number" ? m.peak_vram_mib : null;
-      case "evaluated_at": return m.evaluated_at || null;
+      case "display_name": return strOr(m.display_name, strOr(m.model_id, "")) || null;
+      case "engine": return strOr(m.engine, "") || null;
+      case "precision_mode": return `${strOr(m.precision, "")} ${strOr(m.transcript_mode, "")}`.trim() || null;
+      case "gpu_name": return strOr(m.gpu_name, "") || null;
+      case "peak_vram_mib": return typeof m.peak_vram_mib === "number" && Number.isFinite(m.peak_vram_mib) ? m.peak_vram_mib : null;
+      case "evaluated_at": return strOr(m.evaluated_at, "") || null;
       default: return typeof mt[col] === "number" && Number.isFinite(mt[col]) ? mt[col] : null;
     }
   }
@@ -197,15 +202,8 @@
   }
 
   window.VoiceBench = {
-    el,
-    clearNode,
-    safeHfUrl,
-    fmtNum,
-    fmtVramGib,
-    fmtDate,
-    fmtDuration,
-    buildEngineBadge,
-    resolveModelMetrics,
+    strOr, el, clearNode, safeHfUrl, fmtNum, fmtVramGib, fmtDate, fmtDuration,
+    buildEngineBadge, percentile, resolveModelMetrics,
   };
 
   const state = {
@@ -255,18 +253,17 @@
     const hw = d.hardware || {};
     const models = Array.isArray(d.models) ? d.models : [];
     const okCount = models.filter((m) => m.status === "ok").length;
-    const engines = new Set(models.map((m) => m.engine).filter(Boolean));
-
-    els.kpiDataset.textContent = ds.name || "—";
+    const engines = new Set(models.map((m) => (typeof m.engine === "string" ? m.engine : "")).filter(Boolean));
+    els.kpiDataset.textContent = strOr(ds.name);
     els.kpiDatasetSub.textContent = `${ds.clip_count ?? 0} clips · ${fmtDuration(ds.total_audio_s)} · ${ds.has_references ? "with references" : "blind (no refs)"}`;
-    els.kpiHardware.textContent = hw.gpu_name || "—";
+    els.kpiHardware.textContent = strOr(hw.gpu_name);
     els.kpiHardwareSub.textContent = Number.isFinite(hw.gpu_vram_total_mib)
-      ? `${(hw.gpu_vram_total_mib / 1024).toFixed(0)} GiB VRAM (GPU ${hw.gpu_index ?? "0"})`
+      ? `${(hw.gpu_vram_total_mib / 1024).toFixed(0)} GiB VRAM (GPU ${strOr(hw.gpu_index, "0")})`
       : "Hardware telemetry n/a";
     els.kpiModels.textContent = `${okCount} / ${models.length}`;
     els.kpiModelsSub.textContent = `${engines.size} engines (${Array.from(engines).join(", ") || "—"})`;
     els.kpiUpdated.textContent = fmtDate(d.generated_at);
-    els.kpiUpdatedSub.textContent = `${d.generated_at || "—"} · schema v${d.schema_version || "?"}`;
+    els.kpiUpdatedSub.textContent = `${strOr(d.generated_at)} · schema v${strOr(d.schema_version, "?")}`;
   }
 
   function getCategories() {
@@ -274,7 +271,7 @@
     const ordered = [];
     const seen = new Set();
     const add = (cat) => {
-      if (cat && !seen.has(cat)) { seen.add(cat); ordered.push(cat); }
+      if (typeof cat === "string" && cat && !seen.has(cat)) { seen.add(cat); ordered.push(cat); }
     };
     const dsCats = (d.dataset && Array.isArray(d.dataset.categories)) ? d.dataset.categories : [];
     dsCats.forEach(add);
@@ -351,28 +348,30 @@
       const modelTd = el("td", { class: "col-sticky" });
       const cellWrap = el("div", { class: "model-cell" });
       const nameRow = el("div");
+      const displayName = strOr(m.display_name, strOr(m.model_id));
+      const modelId = strOr(m.model_id);
+      const statusText = strOr(m.status, "");
+      const errText = strOr(m.error, statusText);
+      const gpuText = strOr(m.gpu_name);
       const href = safeHfUrl(m.hf_repo);
       if (href) {
         nameRow.appendChild(el("a", {
-          class: "model-name-link",
-          href,
-          target: "_blank",
-          rel: "noopener noreferrer",
-        }, m.display_name || m.model_id));
+          class: "model-name-link", href, target: "_blank", rel: "noopener noreferrer",
+        }, displayName));
       } else {
-        nameRow.appendChild(el("span", { class: "model-name" }, m.display_name || m.model_id));
+        nameRow.appendChild(el("span", { class: "model-name" }, displayName));
       }
-      if (m.status && m.status !== "ok") {
-        nameRow.appendChild(el("span", { class: "status-err-pill", title: m.error || m.status }, m.status));
+      if (statusText && statusText !== "ok") {
+        nameRow.appendChild(el("span", { class: "status-err-pill", title: errText }, statusText));
       }
       cellWrap.appendChild(nameRow);
-      cellWrap.appendChild(el("span", { class: "model-sub" }, m.model_id || "—"));
+      cellWrap.appendChild(el("span", { class: "model-sub" }, modelId));
       modelTd.appendChild(cellWrap);
       tr.appendChild(modelTd);
 
       tr.appendChild(el("td", null, buildEngineBadge(m.engine)));
-      tr.appendChild(el("td", null, `${m.precision || "—"} · ${m.transcript_mode || "—"}`));
-      tr.appendChild(el("td", { class: "cell-gpu", title: m.gpu_name || "n/a" }, m.gpu_name || "—"));
+      tr.appendChild(el("td", null, `${strOr(m.precision)} · ${strOr(m.transcript_mode)}`));
+      tr.appendChild(el("td", { class: "cell-gpu", title: strOr(m.gpu_name, "n/a") }, gpuText));
 
       tr.appendChild(renderMetricCell(mt.mer_pct, 2, "%", "mer_pct", bestMap));
       tr.appendChild(renderMetricCell(mt.code_switch_retention_pct, 1, "%", "code_switch_retention_pct", bestMap));
@@ -388,7 +387,7 @@
         bestMap,
         Number.isFinite(m.peak_vram_mib) ? `${Math.round(m.peak_vram_mib)} MiB` : "n/a"
       ));
-      tr.appendChild(el("td", { title: m.evaluated_at || "n/a" }, fmtDate(m.evaluated_at)));
+      tr.appendChild(el("td", { title: strOr(m.evaluated_at, "n/a") }, fmtDate(m.evaluated_at)));
 
       els.tableBody.appendChild(tr);
     }
@@ -448,7 +447,7 @@
     const models = Array.isArray(state.data.models) ? state.data.models : [];
     if (models.length === 0) {
       showBanner("Benchmark dataset loaded, but no model runs are present yet in results.json.");
-    } else if (state.data.dataset && String(state.data.dataset.name || "").startsWith("sample-fixture") && els.statusBanner.hidden) {
+    } else if (state.data.dataset && strOr(state.data.dataset.name, "").startsWith("sample-fixture") && els.statusBanner.hidden) {
       showBanner("Displaying synthetic sample fixture (sample-fixture-v0.1). Replace space/data/results.json with real benchmark runs before publishing.");
     }
 

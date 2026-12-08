@@ -151,9 +151,9 @@ button, select { font: inherit; color: inherit; }
 }
 
 .container {
-  max-width: 1320px;
+  max-width: 1380px;
   margin: 0 auto;
-  padding: 0 20px;
+  padding: 0 18px;
 }
 
 .site-header {
@@ -431,8 +431,8 @@ button, select { font: inherit; color: inherit; }
 .leaderboard-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.86rem;
-  min-width: 980px;
+  font-size: 0.82rem;
+  min-width: 960px;
 }
 
 .leaderboard-table thead th {
@@ -450,11 +450,11 @@ button, select { font: inherit; color: inherit; }
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
-  padding: 10px 11px;
+  gap: 3px;
+  padding: 9px 7px;
   border: 0;
   background: transparent;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 700;
   color: var(--text-muted);
   cursor: pointer;
@@ -482,7 +482,7 @@ button, select { font: inherit; color: inherit; }
 .leaderboard-table tbody tr:hover { background: var(--surface-hover); }
 
 .leaderboard-table tbody td {
-  padding: 11px 11px;
+  padding: 9px 7px;
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -491,7 +491,7 @@ button, select { font: inherit; color: inherit; }
   text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
 }
 
 .col-sticky {
@@ -540,11 +540,11 @@ tbody tr:hover .col-sticky { background: var(--surface-hover); }
 .engine-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
+  gap: 5px;
+  padding: 2px 7px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   border: 1px solid transparent;
 }
@@ -574,7 +574,7 @@ tbody tr:hover .col-sticky { background: var(--surface-hover); }
 .cell-null { color: var(--text-subtle); }
 
 .cell-gpu {
-  max-width: 190px;
+  max-width: 155px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -826,6 +826,35 @@ tbody tr:hover .col-sticky { background: var(--surface-hover); }
   line-height: 1.85;
   font-size: 0.94rem;
   word-break: break-word;
+}
+
+.diff-skip-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+.diff-skip-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--warn-border);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.diff-plain-text {
+  white-space: pre-wrap;
+  line-height: 1.65;
 }
 
 .tok-eq { color: var(--text); }
