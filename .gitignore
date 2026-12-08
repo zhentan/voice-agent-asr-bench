@@ -1,0 +1,28 @@
+# Worktrees & local scratch
+.worktrees/
+.audit/
+.tf527/
+local_results/
+data/
+recordings/
+dist/
+build/
+*.egg-info/
+
+# Raw audio & local dataset exports (never commit private recordings!)
+*.wav
+*.flac
+*.mp3
+*.opus
+*.pcm
+*.parquet
+dataset/data/
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.log
+.DS_Store

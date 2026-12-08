@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-agent-asr-bench"
+version = "0.1.0"
+description = "Open, reproducible EN/ZH code-switching & wearable voice-coding-agent ASR benchmark"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6.0"]
+dataset = ["datasets>=3.0", "pyarrow>=17.0", "soundfile>=0.12"]
+publish = ["huggingface_hub>=1.0"]
+dev = ["pytest>=8.0", "PyYAML>=6.0"]
+
+[tool.setuptools.packages.find]
+include = ["asr_bench*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
