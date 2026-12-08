@@ -25,6 +25,8 @@ from asr_bench.schema import (
     ModelSpec,
     PromptClip,
     build_dataset_summary,
+    compute_dataset_fingerprint,
+    compute_model_config_fingerprint,
     load_dataset,
     load_models_catalog,
     validate_results_payload,
@@ -90,6 +92,11 @@ def sort_model_results(models: Sequence[Mapping[str, Any]]) -> list[dict[str, An
     return [dict(m) for m in sorted(models, key=_sort_key)]
 
 
+def _normalize_engine_version(version: str | None) -> str:
+    cleaned = str(version).strip() if version is not None else ""
+    return cleaned or "unknown"
+
+
 def build_model_entry(
     spec: ModelSpec,
     run_res: AdapterRunResult,
@@ -106,7 +113,7 @@ def build_model_entry(
         "display_name": spec.display_name,
         "hf_repo": spec.hf_repo,
         "engine": spec.engine,
-        "engine_version": run_res.engine_version,
+        "engine_version": _normalize_engine_version(run_res.engine_version),
         "precision": spec.precision,
         "transcript_mode": spec.transcript_mode,
         "gpu_name": gpu_name,
@@ -116,6 +123,8 @@ def build_model_entry(
         "peak_vram_mib": int(run_res.peak_vram_mib) if run_res.peak_vram_mib is not None else None,
         "status": "ok",
         "error": None,
+        "config_fingerprint": compute_model_config_fingerprint(spec, repeats=repeats),
+        "dataset_fingerprint": compute_dataset_fingerprint(clips),
         "metrics": scored["metrics"],
         "by_category": scored["by_category"],
         "clips": scored["clips"],
@@ -136,7 +145,7 @@ def build_error_model_entry(
         "display_name": spec.display_name,
         "hf_repo": spec.hf_repo,
         "engine": spec.engine,
-        "engine_version": None,
+        "engine_version": "unknown",
         "precision": spec.precision,
         "transcript_mode": spec.transcript_mode,
         "gpu_name": gpu_name,
@@ -146,6 +155,7 @@ def build_error_model_entry(
         "peak_vram_mib": None,
         "status": "error",
         "error": sanitize_error_text(error_message),
+        "config_fingerprint": compute_model_config_fingerprint(spec, repeats=repeats),
         "metrics": empty_metrics(),
         "by_category": {},
         "clips": [],
@@ -229,7 +239,7 @@ def write_json_atomic(path: str | Path, payload: Mapping[str, Any]) -> Path:
     validate_results_payload(payload)
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    serialized = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     tmp_path = Path(tmp_name)
     try:

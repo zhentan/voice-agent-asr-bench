@@ -72,7 +72,7 @@ result = {{
     "cold_load_s": round(cold_s, 2),
     "per_clip": per_clip,
 }}
-print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False))
+print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False, allow_nan=False))
 """
 
 

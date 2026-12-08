@@ -1,4 +1,4 @@
-"""Shared adapter interface, GPU/VRAM helpers, and systemd service lifecycle guard."""
+"""Shared adapter interface, GPU/VRAM helpers, process-group cleanup, and service guard."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import abc
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -20,8 +22,18 @@ DEFAULT_SERVICE_UNIT = "openrayneo-asr-vllm.service"
 DEFAULT_ASR_VENV_BIN = Path.home() / ".local" / "share" / "openrayneo" / "asr-venv" / "bin"
 JSON_RESULT_SENTINEL = "__ASR_BENCH_JSON__"
 
-_HOME_PATH_RE = re.compile(r"(?:/home/[^/\s'\"]+|/Users/[^/\s'\"]+|/root(?=/|\b)|[A-Za-z]:\\Users\\[^\\\s'\"]+)")
-_SECRET_RE = re.compile(r"(\bhf_[A-Za-z0-9]{6,}\b|\bgh[po]_[A-Za-z0-9]{6,}\b|\bBearer\s+\S+)")
+_HOME_PATH_RE = re.compile(r"(?:/home/[^\s'\"]*|/Users/[^\s'\"]*|/root(?:/[^\s'\"]*)?\b)")
+_HOST_PATH_RE = re.compile(r"(?:/(?:mnt|tmp|var)/[^\s'\"]*|(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s'\"]*)")
+_SECRET_RE = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b|cache\b)[A-Za-z0-9_-]{3,}"
+    r"|(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_)[A-Za-z0-9_-]{3,}"
+    r"|(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{3,}|AIza[0-9A-Za-z_-]{3,}|AKIA[0-9A-Z]{16}\b)"
+    r"|\bBearer\s+\S+"
+    r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"|(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"
+    r")"
+)
 
 
 @dataclass
@@ -91,8 +103,9 @@ def resolve_asr_venv_bin(override: Path | str | None = None) -> Path | None:
 
 
 def sanitize_error_text(text: str, max_len: int = 400) -> str:
-    """Strip host home paths and secret token patterns before storing errors in reports."""
+    """Strip host paths, emails, MAC addresses, and secret tokens before storing errors."""
     cleaned = _HOME_PATH_RE.sub("~", str(text or ""))
+    cleaned = _HOST_PATH_RE.sub("<path>", cleaned)
     cleaned = _SECRET_RE.sub("[REDACTED]", cleaned)
     cleaned = " ".join(cleaned.split())
     if len(cleaned) > max_len:
@@ -211,17 +224,24 @@ def service_is_active(unit: str = DEFAULT_SERVICE_UNIT) -> bool:
 
 
 def set_service(unit: str, action: str) -> None:
-    """Run ``systemctl --user <action> <unit>`` without raising on missing systemd."""
+    """Run ``systemctl --user <action> <unit>``, raising ``RuntimeError`` on failure."""
     try:
-        subprocess.run(
+        proc = subprocess.run(
             ["systemctl", "--user", action, unit],
             check=False,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
             timeout=30,
         )
-    except OSError:
-        pass
+    except (OSError, subprocess.SubprocessError) as err:
+        raise RuntimeError(
+            f"systemctl --user {action} {unit} failed: {sanitize_error_text(str(err), 200)}"
+        ) from err
+    if proc.returncode != 0:
+        detail = sanitize_error_text((proc.stderr or "").strip(), 200)
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(f"systemctl --user {action} {unit} exited with code {proc.returncode}{suffix}")
 
 
 @contextmanager
@@ -231,25 +251,116 @@ def pause_asr_service(
     skip: bool = False,
     settle_s: float = 2.0,
     check_fn: Callable[[str], bool] | None = None,
-    set_fn: Callable[[str, str], None] | None = None,
+    set_fn: Callable[[str, str], Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Iterator[bool]:
-    """Pause ``openrayneo-asr-vllm.service`` while benchmarking; ALWAYS restore iff previously active."""
+    """Pause ``openrayneo-asr-vllm.service`` while benchmarking; ALWAYS restore iff stop was attempted."""
     if skip:
         yield False
         return
     is_active = check_fn or service_is_active
     control = set_fn or set_service
     was_active = bool(is_active(unit))
-    if was_active:
+    if not was_active:
+        yield False
+        return
+
+    stop_attempted = False
+    prev_sigterm: Any = None
+    installed_sigterm = False
+    if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+        def _handle_sigterm(signum: int, frame: Any) -> None:
+            del signum, frame
+            raise SystemExit(143)
+
+        prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+        installed_sigterm = True
+
+    try:
+        stop_attempted = True
         control(unit, "stop")
         if settle_s > 0:
             sleep_fn(settle_s)
-    try:
-        yield was_active
+        yield True
     finally:
-        if was_active:
-            control(unit, "start")
+        restore_err: BaseException | None = None
+        if stop_attempted:
+            try:
+                control(unit, "start")
+            except BaseException as err:
+                restore_err = err
+                print(
+                    f"WARNING: failed to restore {unit}: {sanitize_error_text(str(err))}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        if installed_sigterm:
+            signal.signal(signal.SIGTERM, prev_sigterm)
+        if restore_err is not None:
+            raise restore_err
+
+
+def _pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _reap_nonblocking(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is not None:
+        try:
+            proc.wait(timeout=0)
+        except Exception:
+            pass
+
+
+def terminate_process_group(proc: subprocess.Popen[Any], timeout_s: float = 15.0) -> None:
+    """Terminate an isolated process group cleanly, checking group survival beyond leader exit."""
+    pgid = getattr(proc, "pid", None)
+    if not isinstance(pgid, int) or isinstance(pgid, bool) or pgid <= 0:
+        return
+    _reap_nonblocking(proc)
+    if not _pgid_alive(pgid) and proc.poll() is not None:
+        return
+
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, OSError):
+        pass
+
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while time.monotonic() < deadline:
+        _reap_nonblocking(proc)
+        if not _pgid_alive(pgid) and proc.poll() is not None:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=min(0.1, remaining))
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            time.sleep(min(0.05, remaining))
+
+    _reap_nonblocking(proc)
+    if _pgid_alive(pgid) or proc.poll() is None:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, OSError):
+            pass
+    try:
+        proc.wait(timeout=5.0)
+    except Exception:
+        pass
+    kill_deadline = time.monotonic() + 1.0
+    while time.monotonic() < kill_deadline and _pgid_alive(pgid):
+        time.sleep(0.05)
 
 
 def parse_worker_json(stdout: str) -> dict[str, Any]:
@@ -274,8 +385,10 @@ def run_json_worker(
     env: Mapping[str, str],
     gpu_id: str,
     timeout_s: float | None = None,
+    grace_s: float = 5.0,
 ) -> tuple[dict[str, Any], int | None]:
-    """Run an isolated JSON-over-stdin/stdout worker subprocess with concurrent VRAM monitoring."""
+    """Run an isolated JSON-over-stdin/stdout worker subprocess with process-group cleanup."""
+    serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
     proc = subprocess.Popen(
         list(cmd),
         env=dict(env),
@@ -283,14 +396,23 @@ def run_json_worker(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        start_new_session=True,
     )
-    with VramMonitor(gpu_id=gpu_id) as monitor:
-        try:
-            stdout, stderr = proc.communicate(json.dumps(payload, ensure_ascii=False), timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            raise RuntimeError(f"Worker timed out after {timeout_s}s") from None
+    try:
+        with VramMonitor(gpu_id=gpu_id) as monitor:
+            try:
+                stdout, stderr = proc.communicate(serialized, timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                terminate_process_group(proc, timeout_s=grace_s)
+                raise RuntimeError(f"Worker timed out after {timeout_s}s") from None
+    finally:
+        terminate_process_group(proc, timeout_s=grace_s)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
     if proc.returncode != 0:
         tail = sanitize_error_text((stderr or stdout or "").strip()[-800:])
         raise RuntimeError(f"Worker exited with code {proc.returncode}: {tail}")

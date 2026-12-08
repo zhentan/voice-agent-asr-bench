@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -28,7 +30,11 @@ from asr_bench.runner import (  # noqa: E402
 )
 from asr_bench.schema import (  # noqa: E402
     SCHEMA_VERSION,
+    ModelSpec,
+    PromptClip,
     build_dataset_summary,
+    compute_dataset_fingerprint,
+    compute_model_config_fingerprint,
     load_dataset,
     load_models_catalog,
     validate_results_payload,
@@ -46,6 +52,115 @@ class UpdateOutcome:
     synced_space_path: Path | None = None
 
 
+@contextmanager
+def _results_lock(results_path: Path) -> Iterator[None]:
+    """Acquire an exclusive advisory file lock on ``<results_path>.lock``."""
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = Path(f"{results_path}.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+def _clips_match_dataset(
+    model_entry: Mapping[str, Any],
+    clips: Sequence[PromptClip],
+    expected_dataset_fp: str,
+) -> bool:
+    """Return True iff ``model_entry['clips']`` matches ``clips`` (order, IDs, durations, categories, refs)."""
+    stored_fp = model_entry.get("dataset_fingerprint")
+    if stored_fp is not None and stored_fp != expected_dataset_fp:
+        return False
+    entry_clips = model_entry.get("clips")
+    if not isinstance(entry_clips, list) or len(entry_clips) != len(clips):
+        return False
+    for ec, clip in zip(entry_clips, clips):
+        if not isinstance(ec, Mapping):
+            return False
+        if ec.get("id") != clip.id:
+            return False
+        if round(float(ec.get("duration_s", -1.0)), 3) != round(float(clip.duration_s), 3):
+            return False
+        if ec.get("category") != clip.category:
+            return False
+        if ec.get("language") != clip.language:
+            return False
+        if str(ec.get("reference") or "").strip() != str(clip.reference or "").strip():
+            return False
+    return True
+
+
+def _dataset_summary_matches(existing_payload: Mapping[str, Any] | None, clips: Sequence[PromptClip]) -> bool:
+    if not existing_payload:
+        return False
+    ds = existing_payload.get("dataset")
+    if not isinstance(ds, Mapping):
+        return False
+    current = build_dataset_summary(str(ds.get("name") or ""), clips)
+    return (
+        ds.get("clip_count") == current["clip_count"]
+        and ds.get("total_audio_s") == current["total_audio_s"]
+        and ds.get("categories") == current["categories"]
+        and ds.get("has_references") == current["has_references"]
+    )
+
+
+def _filter_compatible_existing_models(
+    existing_payload: Mapping[str, Any] | None,
+    clips: Sequence[PromptClip],
+    expected_dataset_fp: str,
+) -> list[dict[str, Any]]:
+    if not existing_payload:
+        return []
+    summary_ok = _dataset_summary_matches(existing_payload, clips)
+    compatible: list[dict[str, Any]] = []
+    for entry in existing_payload.get("models") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("status") == "ok":
+            if _clips_match_dataset(entry, clips, expected_dataset_fp):
+                compatible.append(dict(entry))
+        elif summary_ok:
+            compatible.append(dict(entry))
+    return compatible
+
+
+def is_cached_model_reusable(
+    entry: Mapping[str, Any],
+    spec: ModelSpec,
+    clips: Sequence[PromptClip],
+    *,
+    gpu_name: str,
+    repeats: int,
+    expected_dataset_fp: str,
+) -> bool:
+    """Verify dataset, hardware, and effective ``ModelSpec`` config before reusing a cached run."""
+    if entry.get("status") != "ok":
+        return False
+    if not _clips_match_dataset(entry, clips, expected_dataset_fp):
+        return False
+    if entry.get("gpu_name") != gpu_name:
+        return False
+    eff_repeats = max(1, int(repeats))
+    if (
+        entry.get("hf_repo") != spec.hf_repo
+        or entry.get("engine") != spec.engine
+        or entry.get("precision") != spec.precision
+        or entry.get("transcript_mode") != spec.transcript_mode
+        or entry.get("repeats") != eff_repeats
+    ):
+        return False
+    expected_cfg_fp = compute_model_config_fingerprint(spec, repeats=eff_repeats)
+    stored_cfg_fp = entry.get("config_fingerprint")
+    if stored_cfg_fp is not None:
+        return stored_cfg_fp == expected_cfg_fp
+    # Legacy report without config_fingerprint: only reuse if engine_args is empty.
+    return not bool(spec.engine_args)
+
+
 def merge_model_results(
     existing_models: Sequence[Mapping[str, Any]],
     new_models: Sequence[Mapping[str, Any]],
@@ -61,6 +176,14 @@ def merge_model_results(
         if mid:
             merged[mid] = dict(entry)
     return sort_model_results(list(merged.values()))
+
+
+def _read_existing_payload(res_path: Path) -> dict[str, Any] | None:
+    if not res_path.is_file():
+        return None
+    payload = json.loads(res_path.read_text(encoding="utf-8"))
+    validate_results_payload(payload)
+    return payload
 
 
 def update_benchmark(
@@ -82,7 +205,7 @@ def update_benchmark(
     hardware_probe: Callable[[str], dict[str, Any]] = query_gpu_info,
     log_fn: Callable[[str], None] | None = None,
 ) -> UpdateOutcome:
-    """Incrementally run missing/new models and merge into ``results_path`` (+ optional Space copy)."""
+    """Incrementally run missing/changed models and merge safely under an exclusive file lock."""
     log = log_fn or (lambda msg: print(msg, flush=True))
     resolved_dir = Path(dataset_dir).expanduser().resolve()
     clips = load_dataset(resolved_dir)
@@ -95,24 +218,48 @@ def update_benchmark(
         raise ValueError("No enabled models selected from models catalog")
 
     res_path = Path(results_path).expanduser().resolve()
-    existing_payload: dict[str, Any] | None = None
-    existing_models: list[dict[str, Any]] = []
-    if res_path.is_file():
-        existing_payload = json.loads(res_path.read_text(encoding="utf-8"))
-        validate_results_payload(existing_payload)
-        existing_models = [dict(m) for m in existing_payload.get("models") or []]
+    hardware = hardware_probe(str(gpu_id))
+    gpu_name = str(hardware.get("gpu_name") or "unknown")
+    eff_repeats = max(1, int(repeats))
+    expected_dataset_fp = compute_dataset_fingerprint(clips)
 
-    ok_ids = {m["model_id"] for m in existing_models if m.get("status") == "ok"}
-    to_run = [spec for spec in target_specs if force or spec.model_id not in ok_ids]
-    skipped = [spec.model_id for spec in target_specs if not (force or spec.model_id not in ok_ids)]
-    ds_name = dataset_name or (existing_payload["dataset"]["name"] if existing_payload else resolved_dir.name)
+    with _results_lock(res_path):
+        existing_payload = _read_existing_payload(res_path)
+        existing_by_id = {
+            str(m["model_id"]): m
+            for m in (existing_payload.get("models") or [])
+            if isinstance(m, Mapping) and m.get("model_id")
+        } if existing_payload else {}
+        compatible_existing = _filter_compatible_existing_models(existing_payload, clips, expected_dataset_fp)
+        preserve_ds_name = bool(existing_payload and (compatible_existing or _dataset_summary_matches(existing_payload, clips)))
 
+    to_run: list[ModelSpec] = []
+    skipped: list[str] = []
+    for spec in target_specs:
+        cached = existing_by_id.get(spec.model_id)
+        if not force and cached is not None and is_cached_model_reusable(
+            cached,
+            spec,
+            clips,
+            gpu_name=gpu_name,
+            repeats=eff_repeats,
+            expected_dataset_fp=expected_dataset_fp,
+        ):
+            skipped.append(spec.model_id)
+        else:
+            to_run.append(spec)
+
+    ds_name = dataset_name or (
+        str(existing_payload["dataset"]["name"]) if preserve_ds_name and existing_payload else resolved_dir.name
+    )
+
+    fresh_report: dict[str, Any] | None = None
     if to_run:
         fresh_report = run_benchmark(
             clips,
             to_run,
             dataset_name=ds_name,
-            repeats=repeats,
+            repeats=eff_repeats,
             gpu_id=gpu_id,
             port=port,
             asr_venv_bin=asr_venv_bin,
@@ -120,32 +267,37 @@ def update_benchmark(
             skip_service_pause=skip_service_pause,
             adapter_resolver=adapter_resolver,
             service_pauser=service_pauser,
-            hardware_probe=hardware_probe,
+            hardware_probe=lambda _: dict(hardware),
             log_fn=log,
         )
-        merged_models = merge_model_results(existing_models, fresh_report["models"])
-        merged_report: dict[str, Any] = {
-            "schema_version": SCHEMA_VERSION,
-            "generated_at": fresh_report["generated_at"],
-            "dataset": fresh_report["dataset"],
-            "hardware": fresh_report["hardware"],
-            "models": merged_models,
-        }
     else:
         log(f"All {len(skipped)} requested/enabled model(s) already evaluated; nothing to run.")
-        hardware = existing_payload["hardware"] if existing_payload else hardware_probe(str(gpu_id))
-        merged_report = {
-            "schema_version": SCHEMA_VERSION,
-            "generated_at": existing_payload["generated_at"] if existing_payload else utc_now_iso(),
-            "dataset": build_dataset_summary(ds_name, clips),
-            "hardware": hardware,
-            "models": sort_model_results(existing_models),
-        }
 
-    written = write_json_atomic(res_path, merged_report)
-    synced_path: Path | None = None
-    if sync_space:
-        synced_path = write_json_atomic(sync_space, merged_report)
+    with _results_lock(res_path):
+        latest_payload = _read_existing_payload(res_path)
+        latest_compatible = _filter_compatible_existing_models(latest_payload, clips, expected_dataset_fp)
+        if fresh_report is not None:
+            merged_models = merge_model_results(latest_compatible, fresh_report["models"])
+            merged_report: dict[str, Any] = {
+                "schema_version": SCHEMA_VERSION,
+                "generated_at": fresh_report["generated_at"],
+                "dataset": fresh_report["dataset"],
+                "hardware": fresh_report["hardware"],
+                "models": merged_models,
+            }
+        else:
+            merged_report = {
+                "schema_version": SCHEMA_VERSION,
+                "generated_at": latest_payload["generated_at"] if latest_payload else utc_now_iso(),
+                "dataset": build_dataset_summary(ds_name, clips),
+                "hardware": latest_payload["hardware"] if latest_payload else hardware,
+                "models": sort_model_results(latest_compatible),
+            }
+
+        written = write_json_atomic(res_path, merged_report)
+        synced_path: Path | None = None
+        if sync_space:
+            synced_path = write_json_atomic(sync_space, merged_report)
 
     return UpdateOutcome(
         report=merged_report,

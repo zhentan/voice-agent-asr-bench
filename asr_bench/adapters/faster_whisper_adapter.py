@@ -56,8 +56,6 @@ cold_s = time.monotonic() - t0
 def run_one(wav_path):
     with wave.open(wav_path, "rb") as wf:
         pcm = wf.readframes(wf.getnframes())
-    if len(pcm) < 16000 * 2 // 4:
-        return ""
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
     segments, _ = model.transcribe(
         audio,
@@ -90,7 +88,7 @@ result = {{
     "cold_load_s": round(cold_s, 2),
     "per_clip": per_clip,
 }}
-print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False))
+print({JSON_RESULT_SENTINEL!r} + json.dumps(result, ensure_ascii=False, allow_nan=False))
 """
 
 
@@ -128,7 +126,7 @@ class FasterWhisperAdapter(BaseAdapter):
         args = spec.engine_args or {}
         cmd = build_faster_whisper_command(spec)
         worker_payload: dict[str, Any] = {
-            "model_name": str(args.get("model_name") or "large-v3-turbo"),
+            "model_name": str(args.get("model_name") or spec.hf_repo),
             "device": str(args.get("device") or "cuda"),
             "compute_type": str(args.get("compute_type") or "float16"),
             "language": args.get("language", None),

@@ -17,6 +17,7 @@ from asr_bench.adapters.base import (
     sanitize_error_text,
     service_is_active,
     set_service,
+    terminate_process_group,
 )
 from asr_bench.adapters.docker_vllm_adapter import DockerVllmAdapter
 from asr_bench.adapters.faster_whisper_adapter import FasterWhisperAdapter
@@ -75,4 +76,5 @@ __all__ = [
     "sanitize_error_text",
     "service_is_active",
     "set_service",
+    "terminate_process_group",
 ]

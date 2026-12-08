@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from asr_bench.adapters.base import (
 from asr_bench.adapters.vllm_adapter import (
     LoopbackHttpTranscriber,
     benchmark_loopback_transcriber,
+    ensure_loopback_port_available,
     terminate_process_group,
     wait_for_vllm_ready,
 )
@@ -58,6 +60,7 @@ def build_docker_vllm_command(
     *,
     gpu_id: str,
     port: int,
+    api_key: str | None = None,
 ) -> list[str]:
     """Build a strictly loopback-published ``docker run`` command for vLLM OpenAI server."""
     args = spec.engine_args or {}
@@ -94,7 +97,12 @@ def build_docker_vllm_command(
     if args.get("served_model_name") is not None:
         cmd.extend(["--served-model-name", str(args["served_model_name"])])
     for extra in args.get("extra_args") or []:
-        cmd.append(str(extra))
+        extra_str = str(extra)
+        if extra_str == "--api-key" or extra_str.startswith("--api-key="):
+            raise ValueError("ModelSpec.engine_args.extra_args must not override --api-key")
+        cmd.append(extra_str)
+    if api_key:
+        cmd.extend(["--api-key", api_key])
     return cmd
 
 
@@ -126,17 +134,20 @@ class DockerVllmAdapter(BaseAdapter):
         if not clips:
             raise ValueError("Cannot benchmark an empty clip list")
         docker_bin = check_docker_available()
+        ensure_loopback_port_available(ctx.port)
         args = spec.engine_args or {}
         image = str(args.get("image") or DEFAULT_DOCKER_VLLM_IMAGE)
         served_model = str(args.get("served_model_name") or spec.hf_repo)
         language = args.get("language")
         container_name = f"asr-bench-{spec.model_id}-{uuid.uuid4().hex[:8]}"
+        api_key = secrets.token_urlsafe(24)
         cmd = build_docker_vllm_command(
             docker_bin,
             container_name,
             spec,
             gpu_id=ctx.gpu_id,
             port=ctx.port,
+            api_key=api_key,
         )
 
         tmp_log = tempfile.NamedTemporaryFile(
@@ -155,12 +166,20 @@ class DockerVllmAdapter(BaseAdapter):
         )
         tmp_log.close()
         try:
-            wait_for_vllm_ready(ctx.port, proc, timeout_s=max(ctx.timeout_s, 420.0), log_path=log_path)
+            wait_for_vllm_ready(
+                ctx.port,
+                proc,
+                expected_model=served_model,
+                api_key=api_key,
+                timeout_s=max(ctx.timeout_s, 420.0),
+                log_path=log_path,
+            )
             cold_load_s = round(time.monotonic() - t_boot, 2)
             transcriber = LoopbackHttpTranscriber(
                 url=f"http://127.0.0.1:{ctx.port}/v1/audio/transcriptions",
                 model=served_model,
                 language=str(language) if language else None,
+                api_key=api_key,
                 timeout_s=60.0,
             )
             per_clip, peak_vram = benchmark_loopback_transcriber(
