@@ -1,10 +1,28 @@
 (function () {
   "use strict";
 
-  const MAX_DIFF_CELLS = 250000;
-  const HAN_CHAR_RE = /^\p{Script=Han}$/u;
+  const MAX_DP_CELLS = 250000;
+  const MAX_DIFF_CELLS = MAX_DP_CELLS;
+  const MAX_RENDER_TOKENS = 4000;
+  const HAN_CODEPOINT_RANGES = [
+    [0x2e80, 0x2e99], [0x2e9b, 0x2ef3], [0x2f00, 0x2fd5],
+    [0x3005, 0x3005], [0x3007, 0x3007], [0x3021, 0x3029], [0x3038, 0x303b],
+    [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xf900, 0xfaff],
+    [0x20000, 0x2a6df], [0x2a700, 0x2b73f], [0x2b740, 0x2b81f],
+    [0x2b820, 0x2ceaf], [0x2ceb0, 0x2ebef], [0x2ebf0, 0x2ee5f],
+    [0x2f800, 0x2fa1f], [0x30000, 0x3134f], [0x31350, 0x323af],
+  ];
   const SEP_CHAR_RE = /^[\p{P}\p{S}\p{C}\p{Z}\s]$/u;
   const WORD_CHAR_RE = /^[\p{L}\p{N}\p{M}]$/u;
+
+  function isHanCodePoint(cp) {
+    if (typeof cp !== "number") return false;
+    for (const [lo, hi] of HAN_CODEPOINT_RANGES) {
+      if (cp < lo) return false;
+      if (cp <= hi) return true;
+    }
+    return false;
+  }
 
   function safeStr(value, fallback = "") {
     return typeof value === "string" && value.length > 0 ? String(value) : fallback;
@@ -23,11 +41,12 @@
     };
 
     for (const ch of normalized) {
-      if (SEP_CHAR_RE.test(ch)) {
-        flushWord();
-      } else if (HAN_CHAR_RE.test(ch)) {
+      const cp = ch.codePointAt(0);
+      if (isHanCodePoint(cp)) {
         flushWord();
         tokens.push({ raw: ch, key: ch.toLowerCase(), isCjk: true });
+      } else if (SEP_CHAR_RE.test(ch)) {
+        flushWord();
       } else if (WORD_CHAR_RE.test(ch)) {
         word += ch;
       } else {
@@ -44,7 +63,11 @@
     const m = ref.length;
     const n = hyp.length;
 
-    if (m * n > MAX_DIFF_CELLS || m > MAX_DIFF_CELLS || n > MAX_DIFF_CELLS) {
+    if (
+      (m + 1) * (n + 1) > MAX_DP_CELLS ||
+      Math.max(m, n) > MAX_RENDER_TOKENS ||
+      m + n > MAX_RENDER_TOKENS
+    ) {
       return { skipped: true, reason: "Transcript too long for token diff" };
     }
 
@@ -113,12 +136,19 @@
     }
 
     const diffResult = computeTokenDiff(safeRef, safeHyp);
-    if (diffResult && !Array.isArray(diffResult) && diffResult.skipped) {
+    if (
+      (diffResult && !Array.isArray(diffResult) && diffResult.skipped) ||
+      (Array.isArray(diffResult) && diffResult.length > MAX_RENDER_TOKENS)
+    ) {
+      const reason =
+        diffResult && !Array.isArray(diffResult)
+          ? safeStr(diffResult.reason, "Transcript too long for token diff")
+          : "Transcript too long for token diff";
       const notice = vb.el(
         "div",
         { class: "diff-skip-notice", role: "status" },
         vb.el("span", { class: "diff-skip-badge" }, "Plain text"),
-        safeStr(diffResult.reason, "Transcript too long for token diff")
+        reason
       );
       container.appendChild(notice);
       container.appendChild(vb.el("div", { class: "diff-plain-text" }, safeHyp));
@@ -291,7 +321,11 @@
   }
 
   window.VoiceBenchDiff = {
+    MAX_DP_CELLS,
     MAX_DIFF_CELLS,
+    MAX_RENDER_TOKENS,
+    HAN_CODEPOINT_RANGES,
+    isHanCodePoint,
     tokenizeMixed,
     computeTokenDiff,
     renderDiffTokens,
