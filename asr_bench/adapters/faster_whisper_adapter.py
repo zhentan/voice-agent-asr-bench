@@ -14,7 +14,7 @@ from asr_bench.adapters.base import (
     gpu_env,
     run_json_worker,
 )
-from asr_bench.schema import ModelSpec, PromptClip
+from asr_bench.schema import ModelSpec, PromptClip, resolve_spec_hf_repo
 
 _FASTER_WHISPER_WORKER_SCRIPT = f"""
 import ctypes, glob, importlib.util, json, os, statistics, sys, time, wave
@@ -124,9 +124,10 @@ class FasterWhisperAdapter(BaseAdapter):
         if not clips:
             raise ValueError("Cannot benchmark an empty clip list")
         args = spec.engine_args or {}
+        resolved_checkpoint = resolve_spec_hf_repo(spec)
         cmd = build_faster_whisper_command(spec)
         worker_payload: dict[str, Any] = {
-            "model_name": str(args.get("model_name") or spec.hf_repo),
+            "model_name": resolved_checkpoint,
             "device": str(args.get("device") or "cuda"),
             "compute_type": str(args.get("compute_type") or "float16"),
             "language": args.get("language", None),
@@ -150,4 +151,5 @@ class FasterWhisperAdapter(BaseAdapter):
             cold_load_s=round(float(data["cold_load_s"]), 2),
             peak_vram_mib=peak_vram,
             per_clip=list(data["per_clip"]),
+            resolved_hf_repo=resolved_checkpoint,
         )

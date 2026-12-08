@@ -11,25 +11,34 @@ from typing import Any, Mapping, Sequence
 from asr_bench.schema import PromptClip
 
 _TERM_SYMBOL_CHARS = frozenset("_+.#/-")
+_MULTI_CHAR_OPERATORS: tuple[str, ...] = (
+    "===", "!==", ">>=", "<<=",
+    "::", "==", "!=", "<=", ">=", "=>", "->", "&&", "||",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "**", "//", "??", "?.",
+)
+_SINGLE_CHAR_OPERATORS = frozenset("=!<>:&|*^%~")
+_STANDALONE_ARITH_OPERATORS = frozenset("+-/")
+
+HAN_CODEPOINT_RANGES: tuple[tuple[int, int], ...] = (
+    (0x2E80, 0x2E99), (0x2E9B, 0x2EF3), (0x2F00, 0x2FD5),
+    (0x3005, 0x3005), (0x3007, 0x3007), (0x3021, 0x3029), (0x3038, 0x303B),
+    (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF),
+    (0x20000, 0x2A6DF), (0x2A700, 0x2B73F), (0x2B740, 0x2B81F),
+    (0x2B820, 0x2CEAF), (0x2CEB0, 0x2EBEF), (0x2EBF0, 0x2EE5F),
+    (0x2F800, 0x2FA1F), (0x30000, 0x3134F), (0x31350, 0x323AF),
+)
 
 
-def _is_hanzi(ch: str) -> bool:
+def _is_han(ch: str) -> bool:
     code = ord(ch)
-    return (
-        code == 0x3007
-        or 0x3400 <= code <= 0x4DBF
-        or 0x4E00 <= code <= 0x9FFF
-        or 0xF900 <= code <= 0xFAFF
-        or 0x20000 <= code <= 0x323AF  # Extensions B–I and Compatibility Supplement (2F800..2FA1F)
-    )
+    return any(lo <= code <= hi for lo, hi in HAN_CODEPOINT_RANGES)
+
+
+_is_hanzi = _is_han
 
 
 def _hanzi_counter(text: str) -> Counter[str]:
-    return Counter(
-        ch
-        for ch in unicodedata.normalize("NFKC", text or "")
-        if unicodedata.category(ch)[0] not in ("P", "S", "C", "Z") and _is_hanzi(ch)
-    )
+    return Counter(ch for ch in unicodedata.normalize("NFKC", text or "") if _is_han(ch))
 
 
 def _latin_words(text: str) -> set[str]:
@@ -51,16 +60,15 @@ def tokenize_mixed(text: str | None) -> list[str]:
     tokens: list[str] = []
     word: list[str] = []
     for ch in nfkc:
-        cat = unicodedata.category(ch)
-        if cat[0] in ("P", "S", "C", "Z") or ch.isspace():
-            if word:
-                tokens.append("".join(word))
-                word.clear()
-        elif _is_hanzi(ch):
+        if _is_han(ch):
             if word:
                 tokens.append("".join(word))
                 word.clear()
             tokens.append(ch)
+        elif unicodedata.category(ch)[0] in ("P", "S", "C", "Z") or ch.isspace():
+            if word:
+                tokens.append("".join(word))
+                word.clear()
         else:
             word.append(ch)
     if word:
@@ -77,8 +85,35 @@ def _clean_term_token(raw: str) -> str:
     return tok
 
 
-def _tokenize_for_terms(text: str | None) -> list[str]:
-    """Tokenize text for technical-term matching while preserving ``_+.#/-`` symbols."""
+def _has_operator_or_namespace(text: str) -> bool:
+    nfkc = unicodedata.normalize("NFKC", text or "")
+    if any(op in nfkc for op in _MULTI_CHAR_OPERATORS):
+        return True
+    if any(ch in _SINGLE_CHAR_OPERATORS for ch in nfkc):
+        return True
+    n = len(nfkc)
+    for idx, ch in enumerate(nfkc):
+        if ch in _STANDALONE_ARITH_OPERATORS:
+            prev_ws = idx == 0 or nfkc[idx - 1].isspace()
+            next_ws = idx + 1 == n or nfkc[idx + 1].isspace()
+            if prev_ws and next_ws:
+                return True
+    return False
+
+
+def _match_multi_op(text: str, idx: int) -> str | None:
+    for op in _MULTI_CHAR_OPERATORS:
+        if text.startswith(op, idx):
+            return op
+    return None
+
+
+def _is_cli_flag_token(tok: str) -> bool:
+    return tok.startswith("-") and any(ch.isalnum() for ch in tok)
+
+
+def _tokenize_for_terms(text: str | None, *, preserve_operators: bool = False) -> list[str]:
+    """Tokenize text for technical-term matching, preserving ``_+.#/-`` (and operators when requested)."""
     nfkc = unicodedata.normalize("NFKC", text or "").lower()
     tokens: list[str] = []
     word: list[str] = []
@@ -91,17 +126,42 @@ def _tokenize_for_terms(text: str | None) -> list[str]:
         if cleaned:
             tokens.append(cleaned)
 
-    for ch in nfkc:
-        cat = unicodedata.category(ch)
-        if ch in _TERM_SYMBOL_CHARS:
-            word.append(ch)
-        elif cat[0] in ("P", "S", "C", "Z") or ch.isspace():
-            _flush()
-        elif _is_hanzi(ch):
+    n = len(nfkc)
+    idx = 0
+    while idx < n:
+        ch = nfkc[idx]
+        if _is_han(ch):
             _flush()
             tokens.append(ch)
+            idx += 1
+            continue
+        if preserve_operators:
+            op = _match_multi_op(nfkc, idx)
+            if op is not None:
+                _flush()
+                tokens.append(op)
+                idx += len(op)
+                continue
+            if ch in _SINGLE_CHAR_OPERATORS:
+                _flush()
+                tokens.append(ch)
+                idx += 1
+                continue
+            if ch in _STANDALONE_ARITH_OPERATORS:
+                prev_ws = idx == 0 or nfkc[idx - 1].isspace()
+                next_ws = idx + 1 == n or nfkc[idx + 1].isspace()
+                if prev_ws and next_ws:
+                    _flush()
+                    tokens.append(ch)
+                    idx += 1
+                    continue
+        if ch in _TERM_SYMBOL_CHARS:
+            word.append(ch)
+        elif unicodedata.category(ch)[0] in ("P", "S", "C", "Z") or ch.isspace():
+            _flush()
         else:
             word.append(ch)
+        idx += 1
     _flush()
     return tokens
 
@@ -202,24 +262,37 @@ def score_expected_terms(
     expected_terms: Sequence[str] | None,
     hypothesis: str | None,
 ) -> tuple[int, int]:
-    """Return ``(hits, total)`` checking symbol-preserving technical term presence."""
+    """Return ``(hits, total)`` checking symbol- and operator-preserving technical term presence."""
     if not expected_terms:
         return 0, 0
-    hyp_toks = _tokenize_for_terms(hypothesis or "")
+    hyp_str = hypothesis or ""
+    hyp_toks = _tokenize_for_terms(hyp_str, preserve_operators=False)
     hyp_expanded = _expand_hyphen_tokens(hyp_toks)
+    hyp_op_toks: list[str] | None = None
+    hyp_op_expanded: list[str] | None = None
     hits = 0
     total = 0
     for term in expected_terms:
-        term_toks = _tokenize_for_terms(term)
+        use_ops = _has_operator_or_namespace(term)
+        term_toks = _tokenize_for_terms(term, preserve_operators=use_ops)
         if not term_toks:
             continue
         total += 1
-        if _contains_token_subsequence(hyp_toks, term_toks):
+        if use_ops:
+            if hyp_op_toks is None:
+                hyp_op_toks = _tokenize_for_terms(hyp_str, preserve_operators=True)
+                hyp_op_expanded = _expand_hyphen_tokens(hyp_op_toks)
+            cur_hyp = hyp_op_toks
+            cur_hyp_exp = hyp_op_expanded or []
+        else:
+            cur_hyp = hyp_toks
+            cur_hyp_exp = hyp_expanded
+        if _contains_token_subsequence(cur_hyp, term_toks):
             hits += 1
             continue
-        if not any(tok.startswith("-") for tok in term_toks):
+        if not any(_is_cli_flag_token(tok) for tok in term_toks):
             term_expanded = _expand_hyphen_tokens(term_toks)
-            if _contains_token_subsequence(hyp_expanded, term_expanded):
+            if _contains_token_subsequence(cur_hyp_exp, term_expanded):
                 hits += 1
     return hits, total
 

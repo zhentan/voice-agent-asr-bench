@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import json
 import re
 import wave
@@ -44,6 +45,50 @@ def validate_clip_id(raw_id: Any) -> str:
     if not clip_id or ".." in clip_id or not SAFE_ID_RE.match(clip_id):
         raise ValueError(f"Unsafe or empty clip id: {raw_id!r}")
     return clip_id
+
+
+def _validate_expected_terms(raw: Any, *, context: str = "expected_terms") -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"{context} must be a list of non-empty strings")
+    cleaned: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{context} must be a list of non-empty strings")
+        cleaned.append(item.strip())
+    return cleaned
+
+
+def inspect_wav_bytes(raw: bytes) -> tuple[int, float, bytes]:
+    """Validate complete 16 kHz mono s16le WAV bytes and return ``(sample_rate, duration_s, pcm)``."""
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
+            if wf.getcomptype() != "NONE" or sr != EXPECTED_SAMPLE_RATE or ch != 1 or sw != 2 or nf <= 0:
+                raise ValueError("WAV must be non-empty 16kHz mono 16-bit PCM")
+            pcm = wf.readframes(nf)
+    except (wave.Error, EOFError, OSError) as err:
+        raise ValueError(f"Invalid WAV data: {err}") from err
+    expected_bytes = nf * ch * sw
+    if len(pcm) != expected_bytes:
+        raise ValueError(f"Truncated WAV PCM data (expected {expected_bytes} bytes, got {len(pcm)})")
+    return sr, round(nf / sr, 3), pcm
+
+
+def inspect_wav_file(wav_path: Path) -> tuple[int, float] | None:
+    """Return ``(sample_rate, duration_s)`` for complete 16 kHz mono s16le WAVs, else ``None``."""
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
+            if wf.getcomptype() != "NONE" or sr != EXPECTED_SAMPLE_RATE or ch != 1 or sw != 2 or nf <= 0:
+                return None
+            pcm = wf.readframes(nf)
+    except (wave.Error, EOFError, OSError):
+        return None
+    if len(pcm) != nf * ch * sw:
+        return None
+    return sr, round(nf / sr, 3)
 
 
 def _is_absolute_or_unsafe_relpath(raw_wav: str) -> bool:
@@ -86,7 +131,7 @@ class PromptClip:
         if self.language is not None:
             self.language = str(self.language).strip() or None
         self.reference = (str(self.reference) if self.reference is not None else "").strip()
-        self.expected_terms = [str(t).strip() for t in (self.expected_terms or []) if str(t).strip()]
+        self.expected_terms = _validate_expected_terms(self.expected_terms, context="PromptClip.expected_terms")
         self.pause_expected = bool(self.pause_expected)
         self.duration_s = round(float(self.duration_s), 3)
         self.sample_rate = int(self.sample_rate)
@@ -106,13 +151,25 @@ class PromptClip:
         raise FileNotFoundError(f"No local WAV path bound for clip {self.id!r}")
 
     def read_pcm(self, dataset_dir: Path | None = None) -> bytes:
-        """Read raw 16 kHz mono s16le PCM bytes from the clip's WAV file."""
-        with wave.open(str(self.resolve_source_path(dataset_dir)), "rb") as wf:
-            return wf.readframes(wf.getnframes())
+        """Read validated complete 16 kHz mono s16le PCM bytes from the clip's WAV file."""
+        wav_path = self.resolve_source_path(dataset_dir)
+        with wave.open(str(wav_path), "rb") as wf:
+            sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
+            if wf.getcomptype() != "NONE" or sr != EXPECTED_SAMPLE_RATE or ch != 1 or sw != 2 or nf <= 0:
+                raise ValueError(f"Clip {self.id!r} WAV must be non-empty 16kHz mono 16-bit PCM")
+            pcm = wf.readframes(nf)
+        expected_bytes = nf * ch * sw
+        if len(pcm) != expected_bytes:
+            raise ValueError(
+                f"Clip {self.id!r} WAV is truncated (expected {expected_bytes} PCM bytes, got {len(pcm)})"
+            )
+        return pcm
 
     def read_wav_bytes(self, dataset_dir: Path | None = None) -> bytes:
-        """Read full RIFF/WAVE file bytes from disk."""
-        return self.resolve_source_path(dataset_dir).read_bytes()
+        """Read full RIFF/WAVE file bytes from disk after validating PCM completeness."""
+        raw = self.resolve_source_path(dataset_dir).read_bytes()
+        inspect_wav_bytes(raw)
+        return raw
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize schema-safe clip metadata (never includes host paths)."""
@@ -174,11 +231,20 @@ class BenchmarkReport:
         )
 
 
+def resolve_spec_hf_repo(spec: ModelSpec) -> str:
+    """Return the effective checkpoint/repo identifier loaded for ``spec``."""
+    if spec.engine == "faster-whisper":
+        override = (spec.engine_args or {}).get("model_name")
+        if override is not None and str(override).strip():
+            return str(override).strip()
+    return spec.hf_repo
+
+
 def compute_model_config_fingerprint(spec: ModelSpec, *, repeats: int) -> str:
     """Return a privacy-safe SHA-256 fingerprint of effective ``ModelSpec`` execution config."""
     canonical = json.dumps(
         {
-            "hf_repo": spec.hf_repo,
+            "hf_repo": resolve_spec_hf_repo(spec),
             "engine": spec.engine,
             "precision": spec.precision,
             "transcript_mode": spec.transcript_mode,
@@ -192,33 +258,33 @@ def compute_model_config_fingerprint(spec: ModelSpec, *, repeats: int) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def compute_dataset_fingerprint(clips: Sequence[PromptClip]) -> str:
-    """Return a deterministic SHA-256 fingerprint of ordered clips and evaluation metadata."""
-    rows = [
-        [
-            clip.id,
-            round(float(clip.duration_s), 3),
-            clip.category,
-            clip.language,
-            clip.reference,
-            list(clip.expected_terms),
-        ]
-        for clip in clips
-    ]
+def compute_dataset_fingerprint(
+    clips: Sequence[PromptClip],
+    *,
+    dataset_dir: Path | None = None,
+) -> str:
+    """Return a deterministic SHA-256 fingerprint of ordered clips, metadata, and PCM bytes."""
+    rows = []
+    for clip in clips:
+        has_source = getattr(clip, "_source_path", None) is not None or dataset_dir is not None
+        pcm_sha256 = hashlib.sha256(clip.read_pcm(dataset_dir)).hexdigest() if has_source else None
+        rows.append(
+            [
+                clip.id,
+                round(float(clip.duration_s), 3),
+                clip.category,
+                clip.language,
+                clip.reference,
+                list(clip.expected_terms),
+                bool(clip.pause_expected),
+                pcm_sha256,
+            ]
+        )
     canonical = json.dumps(rows, ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _inspect_wav(wav_path: Path) -> tuple[int, float] | None:
-    """Return ``(sample_rate, duration_s)`` for valid 16 kHz mono s16le WAVs, else ``None``."""
-    try:
-        with wave.open(str(wav_path), "rb") as wf:
-            sr, nf, ch, sw = wf.getframerate(), wf.getnframes(), wf.getnchannels(), wf.getsampwidth()
-    except (wave.Error, EOFError, OSError):
-        return None
-    if sr != EXPECTED_SAMPLE_RATE or ch != 1 or sw != 2 or nf <= 0:
-        return None
-    return sr, round(nf / sr, 3)
+_inspect_wav = inspect_wav_file
 
 
 def _clip_from_manifest_row(session_dir: Path, row: Any, line_no: int) -> PromptClip:
@@ -245,13 +311,19 @@ def _clip_from_manifest_row(session_dir: Path, row: Any, line_no: int) -> Prompt
         clip_id = validate_clip_id(raw_id)
     except ValueError as err:
         raise ValueError(f"manifest.jsonl line {line_no}: {err}") from err
+    raw_terms = row.get("expected_terms")
+    expected_terms = (
+        _validate_expected_terms(raw_terms, context=f"manifest.jsonl line {line_no} expected_terms")
+        if "expected_terms" in row and raw_terms is not None
+        else []
+    )
     return PromptClip(
         id=clip_id,
         wav=rel_posix,
         category=row.get("category") or "uncategorized",
         language=row.get("language"),
         reference=row.get("reference") or "",
-        expected_terms=row.get("expected_terms") or [],
+        expected_terms=expected_terms,
         pause_expected=bool(row.get("pause_expected", False)),
         duration_s=duration_s,
         sample_rate=sr,
@@ -287,13 +359,19 @@ def load_dataset(dir_path: str | Path) -> list[PromptClip]:
             clips.append(clip)
     else:
         for wav_path in sorted(session_dir.glob("*.wav")):
-            if wav_path.name.startswith("."):
+            if wav_path.name.startswith(".") or wav_path.name.startswith(".take_"):
                 continue
             resolved_wav = wav_path.resolve()
             try:
-                resolved_wav.relative_to(session_dir)
+                rel_resolved = resolved_wav.relative_to(session_dir)
             except ValueError as err:
                 raise ValueError(f"WAV file {wav_path.name!r} resolves outside dataset directory") from err
+            if (
+                resolved_wav.name.startswith(".")
+                or resolved_wav.name.startswith(".take_")
+                or any(part.startswith(".") for part in rel_resolved.parts)
+            ):
+                continue
             if not resolved_wav.is_file():
                 raise ValueError(f"WAV file {wav_path.name!r} does not resolve to an existing file")
             wav_info = _inspect_wav(resolved_wav)
@@ -307,7 +385,13 @@ def load_dataset(dir_path: str | Path) -> list[PromptClip]:
     return clips
 
 
-def build_dataset_summary(name: str, clips: Sequence[PromptClip]) -> dict[str, Any]:
+def build_dataset_summary(
+    name: str,
+    clips: Sequence[PromptClip],
+    *,
+    dataset_dir: Path | None = None,
+    dataset_fingerprint: str | None = None,
+) -> dict[str, Any]:
     """Build the ``dataset`` summary block conforming to ``SCHEMA.md`` section 4."""
     return {
         "name": str(name).strip() or "unnamed-dataset",
@@ -315,6 +399,11 @@ def build_dataset_summary(name: str, clips: Sequence[PromptClip]) -> dict[str, A
         "total_audio_s": round(sum(c.duration_s for c in clips), 2),
         "categories": list(dict.fromkeys(c.category for c in clips)),
         "has_references": any(bool((c.reference or "").strip()) for c in clips),
+        "dataset_fingerprint": (
+            dataset_fingerprint
+            if dataset_fingerprint is not None
+            else compute_dataset_fingerprint(clips, dataset_dir=dataset_dir)
+        ),
     }
 
 
@@ -477,9 +566,12 @@ __all__ = [
     "compute_dataset_fingerprint",
     "compute_model_config_fingerprint",
     "find_payload_errors",
+    "inspect_wav_bytes",
+    "inspect_wav_file",
     "load_dataset",
     "load_models_catalog",
     "parse_minimal_yaml",
+    "resolve_spec_hf_repo",
     "validate_clip_id",
     "validate_results_payload",
 ]

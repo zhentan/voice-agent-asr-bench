@@ -17,6 +17,7 @@ from asr_bench.adapters.base import (
     AdapterRunResult,
     BaseAdapter,
     gpu_env,
+    sigterm_guard,
 )
 from asr_bench.adapters.vllm_adapter import (
     LoopbackHttpTranscriber,
@@ -102,7 +103,7 @@ def build_docker_vllm_command(
             raise ValueError("ModelSpec.engine_args.extra_args must not override --api-key")
         cmd.append(extra_str)
     if api_key:
-        cmd.extend(["--api-key", api_key])
+        cmd.append(f"--api-key={api_key}")
     return cmd
 
 
@@ -140,7 +141,7 @@ class DockerVllmAdapter(BaseAdapter):
         served_model = str(args.get("served_model_name") or spec.hf_repo)
         language = args.get("language")
         container_name = f"asr-bench-{spec.model_id}-{uuid.uuid4().hex[:8]}"
-        api_key = secrets.token_urlsafe(24)
+        api_key = secrets.token_hex(24)
         cmd = build_docker_vllm_command(
             docker_bin,
             container_name,
@@ -156,50 +157,52 @@ class DockerVllmAdapter(BaseAdapter):
             delete=False,
         )
         log_path = Path(tmp_log.name)
-        t_boot = time.monotonic()
-        proc = subprocess.Popen(
-            cmd,
-            env=gpu_env(ctx.gpu_id),
-            stdout=tmp_log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        tmp_log.close()
-        try:
-            wait_for_vllm_ready(
-                ctx.port,
-                proc,
-                expected_model=served_model,
-                api_key=api_key,
-                timeout_s=max(ctx.timeout_s, 420.0),
-                log_path=log_path,
+        with sigterm_guard():
+            t_boot = time.monotonic()
+            proc = subprocess.Popen(
+                cmd,
+                env=gpu_env(ctx.gpu_id),
+                stdout=tmp_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-            cold_load_s = round(time.monotonic() - t_boot, 2)
-            transcriber = LoopbackHttpTranscriber(
-                url=f"http://127.0.0.1:{ctx.port}/v1/audio/transcriptions",
-                model=served_model,
-                language=str(language) if language else None,
-                api_key=api_key,
-                timeout_s=60.0,
-            )
-            per_clip, peak_vram = benchmark_loopback_transcriber(
-                transcriber,
-                clips,
-                repeats=ctx.repeats,
-                gpu_id=ctx.gpu_id,
-                dataset_dir=ctx.dataset_dir,
-            )
-            return AdapterRunResult(
-                engine_version=image,
-                cold_load_s=cold_load_s,
-                peak_vram_mib=peak_vram,
-                per_clip=per_clip,
-            )
-        finally:
-            force_remove_container(docker_bin, container_name)
-            terminate_process_group(proc, timeout_s=10.0)
+            tmp_log.close()
             try:
-                log_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            time.sleep(1.0)
+                wait_for_vllm_ready(
+                    ctx.port,
+                    proc,
+                    expected_model=served_model,
+                    api_key=api_key,
+                    timeout_s=max(ctx.timeout_s, 420.0),
+                    log_path=log_path,
+                )
+                cold_load_s = round(time.monotonic() - t_boot, 2)
+                with LoopbackHttpTranscriber(
+                    url=f"http://127.0.0.1:{ctx.port}/v1/audio/transcriptions",
+                    model=served_model,
+                    language=str(language) if language else None,
+                    api_key=api_key,
+                    timeout_s=60.0,
+                    proc=proc,
+                ) as transcriber:
+                    per_clip, peak_vram = benchmark_loopback_transcriber(
+                        transcriber,
+                        clips,
+                        repeats=ctx.repeats,
+                        gpu_id=ctx.gpu_id,
+                        dataset_dir=ctx.dataset_dir,
+                    )
+                return AdapterRunResult(
+                    engine_version=image,
+                    cold_load_s=cold_load_s,
+                    peak_vram_mib=peak_vram,
+                    per_clip=per_clip,
+                )
+            finally:
+                force_remove_container(docker_bin, container_name)
+                terminate_process_group(proc, timeout_s=10.0)
+                try:
+                    log_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                time.sleep(1.0)
