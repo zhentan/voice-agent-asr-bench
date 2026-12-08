@@ -1,0 +1,1488 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-08T19:30:00Z",
+  "dataset": {
+    "name": "sample-fixture-v0.1",
+    "clip_count": 10,
+    "total_audio_s": 44.9,
+    "categories": [
+      "en_code",
+      "zh_code",
+      "code_switch",
+      "short_commands",
+      "multi_sentence_pauses"
+    ],
+    "has_references": true
+  },
+  "hardware": {
+    "gpu_name": "NVIDIA GeForce RTX 3090",
+    "gpu_vram_total_mib": 24576,
+    "gpu_index": "0"
+  },
+  "models": [
+    {
+      "model_id": "qwen3-asr-1.7b",
+      "display_name": "Qwen3-ASR 1.7B",
+      "hf_repo": "Qwen/Qwen3-ASR-1.7B",
+      "engine": "vllm",
+      "engine_version": "0.8.5",
+      "precision": "bf16",
+      "transcript_mode": "verbatim",
+      "gpu_name": "NVIDIA GeForce RTX 3090",
+      "evaluated_at": "2026-12-08T19:00:00Z",
+      "repeats": 3,
+      "cold_load_s": 42.6,
+      "peak_vram_mib": 8512,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 1.33,
+        "code_switch_retention_pct": 100.0,
+        "tech_term_hit_pct": 95.0,
+        "p50_ms": 148.2,
+        "p95_ms": 193.4,
+        "mean_ms": 150.0,
+        "rtfx": 29.9
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 148.2
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 141.1
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 160.8
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 111.0
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 5.13,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 188.8
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "Run cargo clippy with all targets and treat warnings as errors.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 145.1,
+          "latencies_ms": [
+            142.3,
+            145.1,
+            149.8
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "Rebase this branch onto origin main and squash the last two commits.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 151.4,
+          "latencies_ms": [
+            148.0,
+            151.4,
+            156.2
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 138.2,
+          "latencies_ms": [
+            134.5,
+            138.2,
+            141.0
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 143.9,
+          "latencies_ms": [
+            140.1,
+            143.9,
+            147.6
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 162.7,
+          "latencies_ms": [
+            158.4,
+            162.7,
+            168.5
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 159.0,
+          "latencies_ms": [
+            154.2,
+            159.0,
+            164.1
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "Stop recording and say bye.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 108.5,
+          "latencies_ms": [
+            104.2,
+            108.5,
+            112.9
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 git reset。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 113.4,
+          "latencies_ms": [
+            109.6,
+            113.4,
+            118.0
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "Deploy the container to Raspberry Pi 5. After it boots, tail the system d journal for thirty seconds.",
+          "mer_pct": 11.76,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 195.2,
+          "latencies_ms": [
+            188.5,
+            195.2,
+            204.6
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 182.4,
+          "latencies_ms": [
+            176.0,
+            182.4,
+            191.2
+          ]
+        }
+      ]
+    },
+    {
+      "model_id": "qwen3-asr-0.6b",
+      "display_name": "Qwen3-ASR 0.6B",
+      "hf_repo": "Qwen/Qwen3-ASR-0.6B",
+      "engine": "vllm",
+      "engine_version": "0.8.5",
+      "precision": "bf16",
+      "transcript_mode": "verbatim",
+      "gpu_name": "NVIDIA GeForce RTX 3090",
+      "evaluated_at": "2026-12-08T19:05:00Z",
+      "repeats": 3,
+      "cold_load_s": 28.4,
+      "peak_vram_mib": 4608,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 4.0,
+        "code_switch_retention_pct": 100.0,
+        "tech_term_hit_pct": 85.0,
+        "p50_ms": 93.0,
+        "p95_ms": 121.2,
+        "mean_ms": 93.8,
+        "rtfx": 47.8
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 93.0
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 2.38,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 87.4
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 12.12,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 83.3,
+          "p50_ms": 100.8
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 7.69,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 50.0,
+          "p50_ms": 69.7
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 118.3
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "Run cargo clippy with all targets and treat warnings as errors.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 91.2,
+          "latencies_ms": [
+            88.4,
+            91.2,
+            95.0
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "Rebase this branch onto origin main and squash the last two commits.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 94.8,
+          "latencies_ms": [
+            91.5,
+            94.8,
+            98.1
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 85.6,
+          "latencies_ms": [
+            82.1,
+            85.6,
+            89.4
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄露。",
+          "mer_pct": 4.76,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 89.3,
+          "latencies_ms": [
+            86.0,
+            89.3,
+            93.7
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "把 vLLM 的 max model len 调小一点，避免 RTX 3090 显存 OOM。",
+          "mer_pct": 20.0,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 3,
+          "p50_ms": 102.4,
+          "latencies_ms": [
+            98.2,
+            102.4,
+            107.8
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显示判空。",
+          "mer_pct": 5.56,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 99.1,
+          "latencies_ms": [
+            95.0,
+            99.1,
+            104.2
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "Stop recording and say buy.",
+          "mer_pct": 20.0,
+          "code_switch_retained": null,
+          "term_hits": 0,
+          "term_total": 1,
+          "p50_ms": 67.8,
+          "latencies_ms": [
+            64.3,
+            67.8,
+            71.2
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 git reset。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 71.5,
+          "latencies_ms": [
+            68.1,
+            71.5,
+            74.9
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 121.8,
+          "latencies_ms": [
+            116.4,
+            121.8,
+            129.0
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 114.9,
+          "latencies_ms": [
+            110.2,
+            114.9,
+            120.5
+          ]
+        }
+      ]
+    },
+    {
+      "model_id": "glm-asr-nano-2512",
+      "display_name": "GLM-ASR Nano 2512",
+      "hf_repo": "zai-org/GLM-ASR-Nano-2512",
+      "engine": "transformers",
+      "engine_version": "4.51.0",
+      "precision": "bf16",
+      "transcript_mode": "verbatim",
+      "gpu_name": "NVIDIA GeForce RTX 3090",
+      "evaluated_at": "2026-12-08T19:10:00Z",
+      "repeats": 3,
+      "cold_load_s": 19.5,
+      "peak_vram_mib": 5890,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 2.67,
+        "code_switch_retention_pct": 100.0,
+        "tech_term_hit_pct": 90.0,
+        "p50_ms": 223.1,
+        "p95_ms": 288.9,
+        "mean_ms": 222.8,
+        "rtfx": 20.2
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 4.35,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 223.1
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 208.1
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 3.03,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 83.3,
+          "p50_ms": 242.4
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 158.4
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 5.13,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 281.8
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "Run cargo clippy with all targets and treat warnings as errors.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 219.4,
+          "latencies_ms": [
+            212.0,
+            219.4,
+            228.1
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "Rebase this branch onto origin main and squash last two commits.",
+          "mer_pct": 8.33,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 226.8,
+          "latencies_ms": [
+            220.4,
+            226.8,
+            236.5
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 205.0,
+          "latencies_ms": [
+            198.2,
+            205.0,
+            214.3
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 211.2,
+          "latencies_ms": [
+            204.5,
+            211.2,
+            219.8
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "把 VLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "mer_pct": 6.67,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 3,
+          "p50_ms": 245.6,
+          "latencies_ms": [
+            238.1,
+            245.6,
+            258.0
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 239.2,
+          "latencies_ms": [
+            231.0,
+            239.2,
+            249.4
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "Stop recording and say bye.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 154.0,
+          "latencies_ms": [
+            148.6,
+            154.0,
+            161.2
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 git reset。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 162.8,
+          "latencies_ms": [
+            156.3,
+            162.8,
+            170.5
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "Deploy the container to Raspberry Pi 5. After it boots, tell the systemd journal for thirty seconds.",
+          "mer_pct": 5.88,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 289.1,
+          "latencies_ms": [
+            278.4,
+            289.1,
+            304.2
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1 的 tag。",
+          "mer_pct": 4.55,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 274.5,
+          "latencies_ms": [
+            264.0,
+            274.5,
+            288.6
+          ]
+        }
+      ]
+    },
+    {
+      "model_id": "faster-whisper-large-v3-turbo",
+      "display_name": "Whisper Large v3 Turbo",
+      "hf_repo": "Systran/faster-whisper-large-v3-turbo",
+      "engine": "faster-whisper",
+      "engine_version": "1.1.1",
+      "precision": "int8_float16",
+      "transcript_mode": "verbatim",
+      "gpu_name": "NVIDIA GeForce RTX 3090",
+      "evaluated_at": "2026-12-08T19:15:00Z",
+      "repeats": 3,
+      "cold_load_s": 11.8,
+      "peak_vram_mib": 3120,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 10.67,
+        "code_switch_retention_pct": 75.0,
+        "tech_term_hit_pct": 80.0,
+        "p50_ms": 132.4,
+        "p95_ms": 177.8,
+        "mean_ms": 135.4,
+        "rtfx": 33.2
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 131.2
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 2.38,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 128.7
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 36.36,
+          "code_switch_retention_pct": 50.0,
+          "tech_term_hit_pct": 83.3,
+          "p50_ms": 149.8
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 7.69,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 50.0,
+          "p50_ms": 95.2
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 5.13,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 172.2
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "Run cargo clippy with all targets and treat warnings as errors.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 128.5,
+          "latencies_ms": [
+            124.2,
+            128.5,
+            134.1
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "Rebase this branch onto origin main and squash the last two commits.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 134.0,
+          "latencies_ms": [
+            129.8,
+            134.0,
+            140.2
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 126.4,
+          "latencies_ms": [
+            122.0,
+            126.4,
+            131.8
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄露。",
+          "mer_pct": 4.76,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 130.9,
+          "latencies_ms": [
+            126.5,
+            130.9,
+            137.4
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "Make vLLM max model len smaller to avoid RTX 3090 OOM.",
+          "mer_pct": 73.33,
+          "code_switch_retained": false,
+          "term_hits": 2,
+          "term_total": 3,
+          "p50_ms": 152.0,
+          "latencies_ms": [
+            146.2,
+            152.0,
+            161.5
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显示判空。",
+          "mer_pct": 5.56,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 147.6,
+          "latencies_ms": [
+            141.8,
+            147.6,
+            155.0
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "Stop recording and say bye.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 92.1,
+          "latencies_ms": [
+            88.5,
+            92.1,
+            97.4
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 get reset。",
+          "mer_pct": 12.5,
+          "code_switch_retained": true,
+          "term_hits": 0,
+          "term_total": 1,
+          "p50_ms": 98.2,
+          "latencies_ms": [
+            94.0,
+            98.2,
+            103.6
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 175.8,
+          "latencies_ms": [
+            168.4,
+            175.8,
+            188.2
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pie test 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "mer_pct": 9.09,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 168.5,
+          "latencies_ms": [
+            161.0,
+            168.5,
+            179.4
+          ]
+        }
+      ]
+    },
+    {
+      "model_id": "sensevoice-small-onnx",
+      "display_name": "SenseVoice Small (ONNX INT8)",
+      "hf_repo": "FunAudioLLM/SenseVoiceSmall",
+      "engine": "onnx-asr",
+      "engine_version": "0.5.0",
+      "precision": "int8",
+      "transcript_mode": "normalized",
+      "gpu_name": "CPU (ONNX Runtime)",
+      "evaluated_at": "2026-12-08T19:20:00Z",
+      "repeats": 3,
+      "cold_load_s": 3.1,
+      "peak_vram_mib": null,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 9.33,
+        "code_switch_retention_pct": 100.0,
+        "tech_term_hit_pct": 65.0,
+        "p50_ms": 58.1,
+        "p95_ms": 82.8,
+        "mean_ms": 59.1,
+        "rtfx": 76.0
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 17.39,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 58.1
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 52.4
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 18.18,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 50.0,
+          "p50_ms": 64.7
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 7.69,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 50.0,
+          "p50_ms": 40.0
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 7.69,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 50.0,
+          "p50_ms": 80.2
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "run cargo clip e with all targets and treat warnings as errors",
+          "mer_pct": 18.18,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 56.8,
+          "latencies_ms": [
+            54.2,
+            56.8,
+            60.1
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "rebase this branch on to origin main and squash the last two commits",
+          "mer_pct": 16.67,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 59.4,
+          "latencies_ms": [
+            57.0,
+            59.4,
+            63.2
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 51.2,
+          "latencies_ms": [
+            48.5,
+            51.2,
+            54.0
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄漏",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 53.6,
+          "latencies_ms": [
+            51.0,
+            53.6,
+            56.9
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "把 vlm 的 max model len 调小一点 避免 rtx 3090 显存 oom",
+          "mer_pct": 26.67,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 3,
+          "p50_ms": 65.8,
+          "latencies_ms": [
+            62.4,
+            65.8,
+            70.1
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "这个 tool calling schema 里的 null able 字段在 typescript 里要显式判空",
+          "mer_pct": 11.11,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 3,
+          "p50_ms": 63.5,
+          "latencies_ms": [
+            60.2,
+            63.5,
+            67.8
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "stop recording and say buy",
+          "mer_pct": 20.0,
+          "code_switch_retained": null,
+          "term_hits": 0,
+          "term_total": 1,
+          "p50_ms": 38.9,
+          "latencies_ms": [
+            36.4,
+            38.9,
+            41.5
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 git reset",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 41.2,
+          "latencies_ms": [
+            39.0,
+            41.2,
+            44.1
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "deploy the container to raspberry pi five after it boots tail the system d journal for thirty seconds",
+          "mer_pct": 17.65,
+          "code_switch_retained": null,
+          "term_hits": 0,
+          "term_total": 2,
+          "p50_ms": 82.4,
+          "latencies_ms": [
+            78.6,
+            82.4,
+            88.5
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pytest 回归测试 如果全部通过 就打一个 v0.1.0 的 tag",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 77.9,
+          "latencies_ms": [
+            74.1,
+            77.9,
+            83.2
+          ]
+        }
+      ]
+    },
+    {
+      "model_id": "voxtral-mini-3b-docker",
+      "display_name": "Voxtral Mini 3B",
+      "hf_repo": "mistralai/Voxtral-Mini-3B-2507",
+      "engine": "docker-vllm",
+      "engine_version": "0.9.1",
+      "precision": "bf16",
+      "transcript_mode": "verbatim",
+      "gpu_name": "NVIDIA GeForce RTX 3090",
+      "evaluated_at": "2026-12-08T19:25:00Z",
+      "repeats": 3,
+      "cold_load_s": 61.2,
+      "peak_vram_mib": 11264,
+      "status": "ok",
+      "error": null,
+      "metrics": {
+        "mer_pct": 9.33,
+        "code_switch_retention_pct": 75.0,
+        "tech_term_hit_pct": 95.0,
+        "p50_ms": 261.4,
+        "p95_ms": 328.3,
+        "mean_ms": 262.1,
+        "rtfx": 17.1
+      },
+      "by_category": {
+        "en_code": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 259.8
+        },
+        "zh_code": {
+          "clip_count": 2,
+          "mer_pct": 2.38,
+          "code_switch_retention_pct": null,
+          "tech_term_hit_pct": 75.0,
+          "p50_ms": 256.2
+        },
+        "code_switch": {
+          "clip_count": 2,
+          "mer_pct": 39.39,
+          "code_switch_retention_pct": 50.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 282.4
+        },
+        "short_commands": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 193.3
+        },
+        "multi_sentence_pauses": {
+          "clip_count": 2,
+          "mer_pct": 0.0,
+          "code_switch_retention_pct": 100.0,
+          "tech_term_hit_pct": 100.0,
+          "p50_ms": 318.8
+        }
+      },
+      "clips": [
+        {
+          "id": "en_code_01",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.1,
+          "reference": "Run cargo clippy with all targets and treat warnings as errors.",
+          "hypothesis": "Run cargo clippy with all targets and treat warnings as errors.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 256.4,
+          "latencies_ms": [
+            248.0,
+            256.4,
+            268.2
+          ]
+        },
+        {
+          "id": "en_code_02",
+          "category": "en_code",
+          "language": "en",
+          "duration_s": 4.45,
+          "reference": "Rebase this branch onto origin main and squash the last two commits.",
+          "hypothesis": "Rebase this branch onto origin main and squash the last two commits.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 263.1,
+          "latencies_ms": [
+            254.2,
+            263.1,
+            275.0
+          ]
+        },
+        {
+          "id": "zh_code_01",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 3.8,
+          "reference": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "hypothesis": "帮我把本地分支推送到远程仓库并创建合并请求。",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 252.8,
+          "latencies_ms": [
+            244.5,
+            252.8,
+            264.1
+          ]
+        },
+        {
+          "id": "zh_code_02",
+          "category": "zh_code",
+          "language": "zh",
+          "duration_s": 4.2,
+          "reference": "检查一下服务日志里有没有超时报错和内存泄漏。",
+          "hypothesis": "检查一下服务日志里有没有超时报错和内存泄露。",
+          "mer_pct": 4.76,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 2,
+          "p50_ms": 259.6,
+          "latencies_ms": [
+            251.0,
+            259.6,
+            271.4
+          ]
+        },
+        {
+          "id": "code_switch_01",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 5.1,
+          "reference": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "hypothesis": "把 vLLM 的 max_model_len 调小一点，避免 RTX 3090 显存 OOM。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 285.0,
+          "latencies_ms": [
+            274.2,
+            285.0,
+            299.4
+          ]
+        },
+        {
+          "id": "code_switch_02",
+          "category": "code_switch",
+          "language": "en-zh",
+          "duration_s": 4.85,
+          "reference": "这个 tool calling schema 里的 nullable 字段在 TypeScript 里要显式判空。",
+          "hypothesis": "This tool calling schema nullable field in TypeScript needs explicit null check.",
+          "mer_pct": 72.22,
+          "code_switch_retained": false,
+          "term_hits": 3,
+          "term_total": 3,
+          "p50_ms": 279.8,
+          "latencies_ms": [
+            269.5,
+            279.8,
+            294.0
+          ]
+        },
+        {
+          "id": "short_commands_01",
+          "category": "short_commands",
+          "language": "en",
+          "duration_s": 1.95,
+          "reference": "Stop recording and say bye.",
+          "hypothesis": "Stop recording and say bye.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 189.2,
+          "latencies_ms": [
+            182.4,
+            189.2,
+            198.6
+          ]
+        },
+        {
+          "id": "short_commands_02",
+          "category": "short_commands",
+          "language": "en-zh",
+          "duration_s": 2.15,
+          "reference": "撤销刚才那次 git reset。",
+          "hypothesis": "撤销刚才那次 git reset。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 1,
+          "term_total": 1,
+          "p50_ms": 197.5,
+          "latencies_ms": [
+            190.1,
+            197.5,
+            206.8
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_01",
+          "category": "multi_sentence_pauses",
+          "language": "en",
+          "duration_s": 7.4,
+          "reference": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "hypothesis": "Deploy the container to Raspberry Pi 5. After it boots, tail the systemd journal for thirty seconds.",
+          "mer_pct": 0.0,
+          "code_switch_retained": null,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 326.4,
+          "latencies_ms": [
+            312.0,
+            326.4,
+            348.2
+          ]
+        },
+        {
+          "id": "multi_sentence_pauses_02",
+          "category": "multi_sentence_pauses",
+          "language": "en-zh",
+          "duration_s": 6.9,
+          "reference": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "hypothesis": "先跑一遍 pytest 回归测试。如果全部通过，就打一个 v0.1.0 的 tag。",
+          "mer_pct": 0.0,
+          "code_switch_retained": true,
+          "term_hits": 2,
+          "term_total": 2,
+          "p50_ms": 311.2,
+          "latencies_ms": [
+            298.5,
+            311.2,
+            329.8
+          ]
+        }
+      ]
+    }
+  ]
+}
