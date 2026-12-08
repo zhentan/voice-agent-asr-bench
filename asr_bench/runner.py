@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import inspect
 import json
 import os
 import sys
@@ -20,6 +21,8 @@ from asr_bench.adapters import (
     query_gpu_info,
     sanitize_error_text,
 )
+from asr_bench.adapters.base import sigterm_guard
+from asr_bench.io_lock import destination_lock
 from asr_bench.schema import (
     SCHEMA_VERSION,
     ModelSpec,
@@ -29,6 +32,7 @@ from asr_bench.schema import (
     compute_model_config_fingerprint,
     load_dataset,
     load_models_catalog,
+    resolve_spec_hf_repo,
     validate_results_payload,
 )
 from asr_bench.scoring import aggregate_model_metrics
@@ -97,26 +101,54 @@ def _normalize_engine_version(version: str | None) -> str:
     return cleaned or "unknown"
 
 
+def _normalize_vram_total_mib(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val
+    return None
+
+
+def _invoke_service_pauser(
+    service_pauser: Callable[..., Any],
+    *,
+    skip: bool,
+    gpu_id: str,
+) -> Any:
+    params = inspect.signature(service_pauser).parameters
+    if "gpu_id" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return service_pauser(skip=skip, gpu_id=gpu_id)
+    return service_pauser(skip=skip)
+
+
 def build_model_entry(
     spec: ModelSpec,
     run_res: AdapterRunResult,
     clips: Sequence[PromptClip],
     *,
     gpu_name: str,
+    gpu_vram_total_mib: int | None = None,
     repeats: int,
     evaluated_at: str,
+    dataset_dir: Path | None = None,
+    dataset_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Convert an ``AdapterRunResult`` into a ``SCHEMA.md`` section 4 model entry."""
     scored = aggregate_model_metrics(clips, run_res.per_clip)
+    reported_repo = (run_res.resolved_hf_repo or "").strip() or resolve_spec_hf_repo(spec)
+    ds_fp = (
+        dataset_fingerprint
+        if dataset_fingerprint is not None
+        else compute_dataset_fingerprint(clips, dataset_dir=dataset_dir)
+    )
     return {
         "model_id": spec.model_id,
         "display_name": spec.display_name,
-        "hf_repo": spec.hf_repo,
+        "hf_repo": reported_repo,
         "engine": spec.engine,
         "engine_version": _normalize_engine_version(run_res.engine_version),
         "precision": spec.precision,
         "transcript_mode": spec.transcript_mode,
         "gpu_name": gpu_name,
+        "gpu_vram_total_mib": _normalize_vram_total_mib(gpu_vram_total_mib),
         "evaluated_at": evaluated_at,
         "repeats": int(repeats),
         "cold_load_s": round(float(run_res.cold_load_s), 2),
@@ -124,7 +156,7 @@ def build_model_entry(
         "status": "ok",
         "error": None,
         "config_fingerprint": compute_model_config_fingerprint(spec, repeats=repeats),
-        "dataset_fingerprint": compute_dataset_fingerprint(clips),
+        "dataset_fingerprint": ds_fp,
         "metrics": scored["metrics"],
         "by_category": scored["by_category"],
         "clips": scored["clips"],
@@ -136,19 +168,22 @@ def build_error_model_entry(
     error_message: str,
     *,
     gpu_name: str,
+    gpu_vram_total_mib: int | None = None,
     repeats: int,
     evaluated_at: str,
+    dataset_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Build a sanitized ``status: 'error'`` entry conforming to ``SCHEMA.md`` section 4."""
     return {
         "model_id": spec.model_id,
         "display_name": spec.display_name,
-        "hf_repo": spec.hf_repo,
+        "hf_repo": resolve_spec_hf_repo(spec),
         "engine": spec.engine,
         "engine_version": "unknown",
         "precision": spec.precision,
         "transcript_mode": spec.transcript_mode,
         "gpu_name": gpu_name,
+        "gpu_vram_total_mib": _normalize_vram_total_mib(gpu_vram_total_mib),
         "evaluated_at": evaluated_at,
         "repeats": int(repeats),
         "cold_load_s": None,
@@ -156,6 +191,7 @@ def build_error_model_entry(
         "status": "error",
         "error": sanitize_error_text(error_message),
         "config_fingerprint": compute_model_config_fingerprint(spec, repeats=repeats),
+        "dataset_fingerprint": dataset_fingerprint,
         "metrics": empty_metrics(),
         "by_category": {},
         "clips": [],
@@ -185,6 +221,8 @@ def run_benchmark(
     log = log_fn or (lambda msg: print(msg, flush=True))
     hardware = hardware_probe(str(gpu_id))
     gpu_name = str(hardware.get("gpu_name") or "unknown")
+    gpu_vram_total_mib = _normalize_vram_total_mib(hardware.get("gpu_vram_total_mib"))
+    dataset_fp = compute_dataset_fingerprint(clips, dataset_dir=dataset_dir)
     venv_path = Path(asr_venv_bin).expanduser().resolve() if asr_venv_bin else None
     ctx = AdapterContext(
         gpu_id=str(gpu_id),
@@ -195,38 +233,49 @@ def run_benchmark(
     )
 
     model_entries: list[dict[str, Any]] = []
-    with service_pauser(skip=skip_service_pause):
-        for spec in specs:
-            log(f">>> Benchmarking {spec.model_id} ({spec.engine}: {spec.hf_repo})...")
-            evaluated_at = utc_now_iso()
-            try:
-                adapter = adapter_resolver(spec.engine)
-                run_res = adapter.run(spec, clips, ctx)
-                entry = build_model_entry(
-                    spec,
-                    run_res,
-                    clips,
-                    gpu_name=gpu_name,
-                    repeats=ctx.repeats,
-                    evaluated_at=evaluated_at,
-                )
-            except Exception as err:
-                if fail_fast:
-                    raise
-                log(f"!!! {spec.model_id} failed: {sanitize_error_text(str(err))}")
-                entry = build_error_model_entry(
-                    spec,
-                    str(err),
-                    gpu_name=gpu_name,
-                    repeats=ctx.repeats,
-                    evaluated_at=evaluated_at,
-                )
-            model_entries.append(entry)
+    with sigterm_guard():
+        with _invoke_service_pauser(service_pauser, skip=skip_service_pause, gpu_id=str(gpu_id)):
+            for spec in specs:
+                log(f">>> Benchmarking {spec.model_id} ({spec.engine}: {resolve_spec_hf_repo(spec)})...")
+                evaluated_at = utc_now_iso()
+                try:
+                    adapter = adapter_resolver(spec.engine)
+                    run_res = adapter.run(spec, clips, ctx)
+                    entry = build_model_entry(
+                        spec,
+                        run_res,
+                        clips,
+                        gpu_name=gpu_name,
+                        gpu_vram_total_mib=gpu_vram_total_mib,
+                        repeats=ctx.repeats,
+                        evaluated_at=evaluated_at,
+                        dataset_dir=dataset_dir,
+                        dataset_fingerprint=dataset_fp,
+                    )
+                except Exception as err:
+                    if fail_fast:
+                        raise
+                    log(f"!!! {spec.model_id} failed: {sanitize_error_text(str(err))}")
+                    entry = build_error_model_entry(
+                        spec,
+                        str(err),
+                        gpu_name=gpu_name,
+                        gpu_vram_total_mib=gpu_vram_total_mib,
+                        repeats=ctx.repeats,
+                        evaluated_at=evaluated_at,
+                        dataset_fingerprint=dataset_fp,
+                    )
+                model_entries.append(entry)
 
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": utc_now_iso(),
-        "dataset": build_dataset_summary(dataset_name, clips),
+        "dataset": build_dataset_summary(
+            dataset_name,
+            clips,
+            dataset_dir=dataset_dir,
+            dataset_fingerprint=dataset_fp,
+        ),
         "hardware": hardware,
         "models": sort_model_results(model_entries),
     }
@@ -235,26 +284,32 @@ def run_benchmark(
 
 
 def write_json_atomic(path: str | Path, payload: Mapping[str, Any]) -> Path:
-    """Validate ``payload`` against ``SCHEMA.md`` and write JSON atomically via ``os.replace``."""
+    """Validate ``payload`` and write JSON atomically under ``destination_lock(path)``."""
     validate_results_payload(payload)
     target = Path(path).expanduser().resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(serialized)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, target)
-    except BaseException:
+    with destination_lock(target):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+        tmp_path = Path(tmp_name)
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, target)
+        except BaseException:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
     return target
+
+
+def write_results_json(path: str | Path, payload: Mapping[str, Any]) -> Path:
+    """Write a validated benchmark results payload under the shared per-destination lock."""
+    return write_json_atomic(path, payload)
 
 
 def _fmt_pct(val: float | None) -> str:
@@ -347,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         dataset_dir=dataset_dir,
         skip_service_pause=args.skip_service_pause,
     )
-    out_path = write_json_atomic(args.out, report)
+    out_path = write_results_json(args.out, report)
     print()
     print(format_markdown_summary(report))
     print(f"\nWrote schema-validated report -> {out_path.name}")

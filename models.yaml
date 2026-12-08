@@ -43,7 +43,6 @@ models:
     transcript_mode: verbatim
     enabled: true
     engine_args:
-      model_name: mobiuslabsgmbh/faster-whisper-large-v3-turbo
       device: cuda
       compute_type: float16
       language: null

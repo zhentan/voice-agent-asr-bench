@@ -10,14 +10,11 @@ SCHEMA_VERSION = "1.0"
 ALLOWED_ENGINES: tuple[str, ...] = ("vllm", "transformers", "faster-whisper", "onnx-asr", "docker-vllm")
 
 PRIVACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("local_home_path", re.compile(r"(?:/home/|/Users/|/root/)")),
-    ("host_path", re.compile(r"(?:/mnt/|/tmp/|/var/)")),
-    ("windows_drive_path", re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:\\")),
+    ("local_home_path", re.compile(r"(?:/home/|/Users/|/root/|[A-Za-z]:[/\\]Users[/\\])")),
+    ("users_path", re.compile(r"(?<![A-Za-z0-9_])Users[/\\]")),
+    ("local_host_path", re.compile(r"(?:/(?:mnt|media|tmp|var|etc)/|(?<![A-Za-z0-9_])[A-Za-z]:\\)")),
     ("email_address", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
-    (
-        "hf_token",
-        re.compile(r"(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b|cache\b)[A-Za-z0-9_-]{3,}"),
-    ),
+    ("hf_token", re.compile(r"(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b|cache\b)[A-Za-z0-9_-]{3,}")),
     ("github_token", re.compile(r"(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_)[A-Za-z0-9_-]{3,}")),
     ("api_key", re.compile(r"(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{3,}|AIza[0-9A-Za-z_-]{3,}|AKIA[0-9A-Z]{16}\b)")),
     ("bearer_token", re.compile(r"\bBearer\s+\S+")),
@@ -119,6 +116,12 @@ def _validate_dataset(dataset: Any, errors: list[str]) -> None:
         errors.append("dataset.categories must be a list of non-empty strings")
     if not isinstance(dataset.get("has_references"), bool):
         errors.append("dataset.has_references must be a boolean")
+    if (
+        "dataset_fingerprint" in dataset
+        and dataset["dataset_fingerprint"] is not None
+        and not _is_nonempty_str(dataset["dataset_fingerprint"])
+    ):
+        errors.append("dataset.dataset_fingerprint must be a non-empty string or null")
 
 
 def _validate_hardware(hardware: Any, errors: list[str]) -> None:
@@ -186,6 +189,7 @@ def _validate_model(model: Any, prefix: str, errors: list[str]) -> None:
         errors.append(f"{prefix}.repeats must be an integer >= 1")
     _check_opt_nonneg_number(model, "cold_load_s", prefix, errors)
     _check_opt_nonneg_int(model, "peak_vram_mib", prefix, errors)
+    _check_opt_nonneg_int(model, "gpu_vram_total_mib", prefix, errors, required=False)
     for opt_key in ("config_fingerprint", "dataset_fingerprint"):
         if opt_key in model and model[opt_key] is not None and not _is_nonempty_str(model[opt_key]):
             errors.append(f"{prefix}.{opt_key} must be a non-empty string or null")
@@ -215,6 +219,7 @@ def _validate_model(model: Any, prefix: str, errors: list[str]) -> None:
             for key in _REQUIRED_CATEGORY_METRIC_KEYS:
                 _check_opt_nonneg_number(cat_val, key, cp, errors)
             _check_opt_nonneg_number(cat_val, "p95_ms", cp, errors, required=False)
+            _check_opt_nonneg_number(cat_val, "rtfx", cp, errors, required=False)
 
     clips = model.get("clips")
     if not isinstance(clips, list):
@@ -241,8 +246,48 @@ def find_payload_errors(payload: object) -> list[str]:
     if not isinstance(models, list):
         errors.append("models must be a list")
     else:
+        dataset = payload.get("dataset")
+        declared_clip_count = (
+            dataset.get("clip_count")
+            if isinstance(dataset, Mapping)
+            and _is_strict_int(dataset.get("clip_count"))
+            and dataset.get("clip_count") >= 0
+            else None
+        )
+        peer_ok_ids: set[str] | None = None
+        peer_ok_prefix: str | None = None
         for idx, model in enumerate(models):
-            _validate_model(model, f"models[{idx}]", errors)
+            prefix = f"models[{idx}]"
+            _validate_model(model, prefix, errors)
+            if not isinstance(model, Mapping) or model.get("status") != "ok":
+                continue
+            clips = model.get("clips")
+            if not isinstance(clips, list):
+                continue
+            if declared_clip_count is not None and len(clips) != declared_clip_count:
+                errors.append(
+                    f"{prefix}.clips length ({len(clips)}) must match dataset.clip_count ({declared_clip_count})"
+                )
+            seen_ids: set[str] = set()
+            has_dup = False
+            all_valid_ids = True
+            for clip in clips:
+                if isinstance(clip, Mapping) and _is_nonempty_str(clip.get("id")):
+                    cid = clip["id"].strip()
+                    if cid in seen_ids:
+                        has_dup = True
+                    else:
+                        seen_ids.add(cid)
+                else:
+                    all_valid_ids = False
+            if has_dup:
+                errors.append(f"{prefix}.clips contains duplicate clip id(s)")
+            if all_valid_ids:
+                if peer_ok_ids is None:
+                    peer_ok_ids = seen_ids
+                    peer_ok_prefix = prefix
+                elif seen_ids != peer_ok_ids:
+                    errors.append(f"{prefix}.clips IDs do not match peer model {peer_ok_prefix}")
 
     errors.extend(check_privacy_decoded(payload, label="payload"))
     return errors

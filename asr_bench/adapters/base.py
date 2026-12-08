@@ -16,20 +16,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
+from asr_bench.io_lock import gpu_service_lock
 from asr_bench.schema import ModelSpec, PromptClip
 
 DEFAULT_SERVICE_UNIT = "openrayneo-asr-vllm.service"
 DEFAULT_ASR_VENV_BIN = Path.home() / ".local" / "share" / "openrayneo" / "asr-venv" / "bin"
 JSON_RESULT_SENTINEL = "__ASR_BENCH_JSON__"
 
-_HOME_PATH_RE = re.compile(r"(?:/home/[^\s'\"]*|/Users/[^\s'\"]*|/root(?:/[^\s'\"]*)?\b)")
-_HOST_PATH_RE = re.compile(r"(?:/(?:mnt|tmp|var)/[^\s'\"]*|(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s'\"]*)")
+_HOME_PATH_RE = re.compile(
+    r"(?:/home/[^\s'\"]*|/Users/[^\s'\"]*|/root/[^\s'\"]*|[A-Za-z]:[/\\]Users[/\\][^\s'\"]*)"
+)
+_USERS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])Users[/\\][^\s'\"]*")
+_HOST_PATH_RE = re.compile(
+    r"(?:/(?:mnt|media|tmp|var|etc)/[^\s'\"]*|(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s'\"]*)"
+)
 _SECRET_RE = re.compile(
     r"(?:"
-    r"(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b|cache\b)[A-Za-z0-9_-]{3,}"
+    r"\bBearer\s+\S+"
+    r"|(?<![A-Za-z0-9_])hf_(?!repo\b|dataset\b|space\b|hub\b|url\b|link\b|id\b|api\b|cache\b)[A-Za-z0-9_-]{3,}"
     r"|(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_)[A-Za-z0-9_-]{3,}"
     r"|(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{3,}|AIza[0-9A-Za-z_-]{3,}|AKIA[0-9A-Z]{16}\b)"
-    r"|\bBearer\s+\S+"
     r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
     r"|(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"
     r")"
@@ -56,6 +62,7 @@ class AdapterRunResult:
     cold_load_s: float
     peak_vram_mib: int | None
     per_clip: list[dict[str, Any]]
+    resolved_hf_repo: str | None = None
 
 
 class BaseAdapter(abc.ABC):
@@ -102,15 +109,20 @@ def resolve_asr_venv_bin(override: Path | str | None = None) -> Path | None:
     return DEFAULT_ASR_VENV_BIN if DEFAULT_ASR_VENV_BIN.is_dir() else None
 
 
-def sanitize_error_text(text: str, max_len: int = 400) -> str:
-    """Strip host paths, emails, MAC addresses, and secret tokens before storing errors."""
+def sanitize_error_text(text: str, max_len: int = 400, *, tail: bool = False) -> str:
+    """Redact complete host paths and secrets on the full text BEFORE collapsing and slicing."""
     cleaned = _HOME_PATH_RE.sub("~", str(text or ""))
+    cleaned = _USERS_PATH_RE.sub("<path>", cleaned)
     cleaned = _HOST_PATH_RE.sub("<path>", cleaned)
     cleaned = _SECRET_RE.sub("[REDACTED]", cleaned)
     cleaned = " ".join(cleaned.split())
-    if len(cleaned) > max_len:
-        return cleaned[: max_len - 3] + "..."
-    return cleaned
+    if len(cleaned) <= max_len:
+        return cleaned
+    if max_len <= 3:
+        return cleaned[-max_len:] if tail else cleaned[:max_len]
+    if tail:
+        return "..." + cleaned[-(max_len - 3) :]
+    return cleaned[: max_len - 3] + "..."
 
 
 def query_gpu_vram_mib(gpu_id: str = "0") -> int | None:
@@ -245,59 +257,70 @@ def set_service(unit: str, action: str) -> None:
 
 
 @contextmanager
-def pause_asr_service(
-    unit: str = DEFAULT_SERVICE_UNIT,
-    *,
-    skip: bool = False,
-    settle_s: float = 2.0,
-    check_fn: Callable[[str], bool] | None = None,
-    set_fn: Callable[[str, str], Any] | None = None,
-    sleep_fn: Callable[[float], None] = time.sleep,
-) -> Iterator[bool]:
-    """Pause ``openrayneo-asr-vllm.service`` while benchmarking; ALWAYS restore iff stop was attempted."""
-    if skip:
-        yield False
-        return
-    is_active = check_fn or service_is_active
-    control = set_fn or set_service
-    was_active = bool(is_active(unit))
-    if not was_active:
-        yield False
-        return
-
-    stop_attempted = False
-    prev_sigterm: Any = None
-    installed_sigterm = False
+def sigterm_guard() -> Iterator[None]:
+    """Install a main-thread ``SIGTERM`` -> ``SystemExit(143)`` handler so ``finally:`` blocks unwind."""
+    installed = False
+    prev_handler: Any = None
     if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
         def _handle_sigterm(signum: int, frame: Any) -> None:
             del signum, frame
             raise SystemExit(143)
 
-        prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
-        installed_sigterm = True
-
+        prev_handler = signal.signal(signal.SIGTERM, _handle_sigterm)
+        installed = True
     try:
-        stop_attempted = True
-        control(unit, "stop")
-        if settle_s > 0:
-            sleep_fn(settle_s)
-        yield True
+        yield
     finally:
-        restore_err: BaseException | None = None
-        if stop_attempted:
+        if installed:
+            signal.signal(signal.SIGTERM, prev_handler)
+
+
+@contextmanager
+def pause_asr_service(
+    unit: str = DEFAULT_SERVICE_UNIT,
+    *,
+    skip: bool = False,
+    gpu_id: str = "0",
+    lock_path: Path | str | None = None,
+    settle_s: float = 2.0,
+    check_fn: Callable[[str], bool] | None = None,
+    set_fn: Callable[[str, str], Any] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> Iterator[bool]:
+    """Guard GPU/service lifecycle with ``SIGTERM`` unwinding, shared GPU lock, and service restore."""
+    with sigterm_guard():
+        with gpu_service_lock(gpu_id=gpu_id, lock_path=lock_path):
+            if skip:
+                yield False
+                return
+            is_active = check_fn or service_is_active
+            control = set_fn or set_service
+            was_active = bool(is_active(unit))
+            if not was_active:
+                yield False
+                return
+
+            stop_attempted = False
             try:
-                control(unit, "start")
-            except BaseException as err:
-                restore_err = err
-                print(
-                    f"WARNING: failed to restore {unit}: {sanitize_error_text(str(err))}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-        if installed_sigterm:
-            signal.signal(signal.SIGTERM, prev_sigterm)
-        if restore_err is not None:
-            raise restore_err
+                stop_attempted = True
+                control(unit, "stop")
+                if settle_s > 0:
+                    sleep_fn(settle_s)
+                yield True
+            finally:
+                restore_err: BaseException | None = None
+                if stop_attempted:
+                    try:
+                        control(unit, "start")
+                    except BaseException as err:
+                        restore_err = err
+                        print(
+                            f"WARNING: failed to restore {unit}: {sanitize_error_text(str(err))}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                if restore_err is not None:
+                    raise restore_err
 
 
 def _pgid_alive(pgid: int) -> bool:
@@ -389,32 +412,33 @@ def run_json_worker(
 ) -> tuple[dict[str, Any], int | None]:
     """Run an isolated JSON-over-stdin/stdout worker subprocess with process-group cleanup."""
     serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
-    proc = subprocess.Popen(
-        list(cmd),
-        env=dict(env),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        with VramMonitor(gpu_id=gpu_id) as monitor:
-            try:
-                stdout, stderr = proc.communicate(serialized, timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                terminate_process_group(proc, timeout_s=grace_s)
-                raise RuntimeError(f"Worker timed out after {timeout_s}s") from None
-    finally:
-        terminate_process_group(proc, timeout_s=grace_s)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            if stream is not None:
+    with sigterm_guard():
+        proc = subprocess.Popen(
+            list(cmd),
+            env=dict(env),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            with VramMonitor(gpu_id=gpu_id) as monitor:
                 try:
-                    stream.close()
-                except OSError:
-                    pass
+                    stdout, stderr = proc.communicate(serialized, timeout=timeout_s)
+                except subprocess.TimeoutExpired:
+                    terminate_process_group(proc, timeout_s=grace_s)
+                    raise RuntimeError(f"Worker timed out after {timeout_s}s") from None
+        finally:
+            terminate_process_group(proc, timeout_s=grace_s)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
     if proc.returncode != 0:
-        tail = sanitize_error_text((stderr or stdout or "").strip()[-800:])
+        tail = sanitize_error_text((stderr or stdout or "").strip(), max_len=400, tail=True)
         raise RuntimeError(f"Worker exited with code {proc.returncode}: {tail}")
     data = parse_worker_json(stdout)
     return data, monitor.peak_mib

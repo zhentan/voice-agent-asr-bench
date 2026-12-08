@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from asr_bench.schema import PromptClip
 from asr_bench.scoring import (
+    HAN_CODEPOINT_RANGES,
     aggregate_model_metrics,
     check_code_switch_retained,
     compute_mer,
@@ -38,12 +40,29 @@ class TestTokenizeMixed(unittest.TestCase):
         self.assertEqual(tokenize_mixed("max_model_len"), ["max", "model", "len"])
         # Ext A (U+3400), BMP (U+4E2D), Compat Unified (U+FA0E, preserved by NFKC),
         # Compat (U+F900 -> 豈 via NFKC), Ext B (U+20000), Compat Supp (U+2F800 -> 丽 via NFKC),
-        # Ext G (U+30000), Ext H (U+31350), Ideographic zero (U+3007)
-        text = "㐀中\uFA0E豈𠀀丽𰀀𱍐〇abc_123"
-        self.assertEqual(
-            tokenize_mixed(text),
-            ["㐀", "中", "\uFA0E", "豈", "𠀀", "丽", "𰀀", "𱍐", "〇", "abc", "123"],
-        )
+        # Ext G (U+30000), Ext H (U+31350), Ext I (U+2EBF0), Ideographic zero (U+3007),
+        # CJK Radical (U+2E80), Ideographic iteration mark (U+3005)
+        text = "㐀中\uFA0E豈𠀀丽𰀀\U00031350\U0002EBF0〇\u2E80\u3005abc_123"
+        expected = ["㐀", "中", "\uFA0E", "豈", "𠀀", "丽", "𰀀", "\U00031350", "\U0002EBF0", "〇", "\u2E80", "\u3005", "abc", "123"]
+        self.assertEqual(tokenize_mixed(text), expected)
+        self.assertTrue(len(HAN_CODEPOINT_RANGES) >= 19)
+
+        # Simulate Python 3.11 / 3.12 where Ext H (U+31350) and Ext I (U+2EBF0) report category "Cn"
+        import unicodedata
+
+        real_category = unicodedata.category
+
+        def _fake_py311_category(ch: str) -> str:
+            if ch in ("\U00031350", "\U0002EBF0"):
+                return "Cn"
+            return real_category(ch)
+
+        with mock.patch("asr_bench.scoring.unicodedata.category", side_effect=_fake_py311_category):
+            self.assertEqual(tokenize_mixed(text), expected)
+            self.assertTrue(
+                check_code_switch_retained("\U00031350\U0002EBF0 pytest", "\U00031350\U0002EBF0 pytest", category="code_switch")
+            )
+            self.assertEqual(score_expected_terms(["\U00031350\U0002EBF0"], "测试 \U00031350\U0002EBF0 完成"), (1, 1))
 
     def test_empty_and_punctuation_only(self) -> None:
         self.assertEqual(tokenize_mixed(""), [])
@@ -181,6 +200,39 @@ class TestScoreExpectedTerms(unittest.TestCase):
         self.assertEqual(score_expected_terms(["max_model_len"], "Set max model len 4096."), (0, 1))
         self.assertEqual(score_expected_terms(["v0.1"], "Release v0.1."), (1, 1))
         self.assertEqual(score_expected_terms(["v0.1"], "Release v0 1."), (0, 1))
+
+    def test_preserves_operators_and_namespace_separators(self) -> None:
+        # Equality / inequality / assignment must never cross-match
+        self.assertEqual(score_expected_terms(["x == y"], "Check if (x == y)."), (1, 1))
+        self.assertEqual(score_expected_terms(["x == y"], "Check x==y now."), (1, 1))
+        self.assertEqual(score_expected_terms(["x == y"], "Check if (x != y)."), (0, 1))
+        self.assertEqual(score_expected_terms(["x == y"], "Check x = y."), (0, 1))
+        self.assertEqual(score_expected_terms(["x == y"], "Check x y."), (0, 1))
+        self.assertEqual(score_expected_terms(["x != y"], "Check x != y."), (1, 1))
+        self.assertEqual(score_expected_terms(["x != y"], "Check x == y."), (0, 1))
+
+        # Namespace separators must not match spaces or single colon
+        self.assertEqual(score_expected_terms(["std::vector"], "Use std::vector<int>."), (1, 1))
+        self.assertEqual(score_expected_terms(["std::vector"], "Use std vector."), (0, 1))
+        self.assertEqual(score_expected_terms(["std::vector"], "Use std:vector."), (0, 1))
+
+        # Arrows, comparisons, boolean & compound assignment operators
+        self.assertEqual(score_expected_terms(["a -> b"], "Return a -> b."), (1, 1))
+        self.assertEqual(score_expected_terms(["a -> b"], "Return a->b."), (1, 1))
+        self.assertEqual(score_expected_terms(["a -> b"], "Return a => b."), (0, 1))
+        self.assertEqual(score_expected_terms(["a -> b"], "Return a b."), (0, 1))
+        self.assertEqual(score_expected_terms(["a <= b"], "Require a <= b."), (1, 1))
+        self.assertEqual(score_expected_terms(["a <= b"], "Require a >= b."), (0, 1))
+        self.assertEqual(score_expected_terms(["a && b"], "Eval a && b."), (1, 1))
+        self.assertEqual(score_expected_terms(["a && b"], "Eval a || b."), (0, 1))
+        self.assertEqual(score_expected_terms(["x += 1"], "Update x += 1."), (1, 1))
+        self.assertEqual(score_expected_terms(["x += 1"], "Update x -= 1."), (0, 1))
+        self.assertEqual(score_expected_terms(["a + b"], "Compute a + b."), (1, 1))
+        self.assertEqual(score_expected_terms(["a + b"], "Compute a - b."), (0, 1))
+
+        # Hyphen/space equivalence remains intact alongside operators and case-insensitivity
+        self.assertEqual(score_expected_terms(["tool-calling -> Done"], "Enable Tool Calling -> done."), (1, 1))
+        self.assertEqual(score_expected_terms(["tool-calling -> Done"], "Enable Tool Calling => done."), (0, 1))
 
     def test_cjk_terms_and_empty_terms(self) -> None:
         self.assertEqual(score_expected_terms(["结束对话"], "现在结束对话吧。"), (1, 1))
