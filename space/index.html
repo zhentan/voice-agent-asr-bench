@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Voice Coding Agent &amp; Wearable EN/ZH ASR Leaderboard</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./diff.js"></script>
+  <script defer src="./pareto.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="10" width="2.5" height="4" rx="1.25" fill="currentColor"/>
+            <rect x="6.5" y="6" width="2.5" height="12" rx="1.25" fill="currentColor"/>
+            <rect x="11" y="3" width="2.5" height="18" rx="1.25" fill="currentColor"/>
+            <rect x="15.5" y="7" width="2.5" height="10" rx="1.25" fill="currentColor"/>
+            <rect x="20" y="9.5" width="2.5" height="5" rx="1.25" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">Local Single-Stream ASR Benchmark</p>
+          <h1>Voice Coding Agent &amp; Wearable EN/ZH Leaderboard</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <nav class="header-nav" aria-label="Page sections">
+          <a href="#leaderboard">Leaderboard</a>
+          <a href="#pareto">Pareto</a>
+          <a href="#diff-viewer">Diff Viewer</a>
+          <a href="#methodology">Methodology</a>
+        </nav>
+        <button type="button" id="theme-toggle" class="btn-icon" aria-label="Toggle color theme" title="Toggle light/dark theme">
+          <span id="theme-label">Theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <div id="status-banner" class="status-banner" role="status" hidden></div>
+
+    <section class="kpi-strip" id="kpi-strip" aria-label="Benchmark summary">
+      <article class="kpi-card">
+        <span class="kpi-label">Dataset</span>
+        <strong class="kpi-value" id="kpi-dataset">—</strong>
+        <span class="kpi-sub" id="kpi-dataset-sub">Loading dataset metadata…</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Hardware</span>
+        <strong class="kpi-value" id="kpi-hardware">—</strong>
+        <span class="kpi-sub" id="kpi-hardware-sub">—</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Models Evaluated</span>
+        <strong class="kpi-value" id="kpi-models">—</strong>
+        <span class="kpi-sub" id="kpi-models-sub">—</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Last Updated</span>
+        <strong class="kpi-value" id="kpi-updated">—</strong>
+        <span class="kpi-sub" id="kpi-updated-sub">—</span>
+      </article>
+    </section>
+
+    <section class="filter-bar card" aria-label="Category filter">
+      <div class="filter-bar-row">
+        <div class="filter-title-group">
+          <span class="filter-label">Category Slice</span>
+          <span class="filter-scope" id="active-scope-note">All clips</span>
+        </div>
+        <div class="category-pills" id="category-pills" role="tablist" aria-label="Prompt categories"></div>
+      </div>
+    </section>
+
+    <section id="leaderboard" class="card section-card">
+      <div class="section-head">
+        <div>
+          <h2>Main Leaderboard</h2>
+          <p class="section-desc">Click any column header to sort. Missing metrics (<code>null</code>) render as <code>—</code> and always sort last.</p>
+        </div>
+        <div class="metric-hints">
+          <span class="hint-chip">↓ Lower better: MER%, p50, p95, VRAM</span>
+          <span class="hint-chip">↑ Higher better: Code-Switch%, Tech-Term%, RTFx</span>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="leaderboard-table" id="leaderboard-table">
+          <thead>
+            <tr>
+              <th scope="col" class="col-sticky"><button type="button" class="sort-btn" data-sort="display_name">Model<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="engine">Engine<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="precision_mode">Precision / Mode<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="gpu_name">GPU<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="mer_pct">MER%<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="code_switch_retention_pct">Code-Switch%<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="tech_term_hit_pct">Tech-Term%<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="p50_ms">p50 ms<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="p95_ms">p95 ms<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="rtfx">RTFx<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col" class="num"><button type="button" class="sort-btn" data-sort="peak_vram_mib">Peak VRAM (GiB)<span class="sort-ind" aria-hidden="true"></span></button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="evaluated_at">Date<span class="sort-ind" aria-hidden="true"></span></button></th>
+            </tr>
+          </thead>
+          <tbody id="leaderboard-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="pareto" class="card section-card">
+      <div class="section-head">
+        <div>
+          <h2>Latency vs. Quality Pareto Frontier</h2>
+          <p class="section-desc">Bubble area scales with Peak VRAM (dashed ring when VRAM telemetry is unavailable). Hover or focus a point for the full model card.</p>
+        </div>
+        <div class="segmented" role="group" aria-label="Pareto Y-axis metric" id="pareto-metric-switch">
+          <button type="button" class="seg-btn" data-y="mer_pct">MER% vs p50</button>
+          <button type="button" class="seg-btn" data-y="rtfx">RTFx vs p50</button>
+        </div>
+      </div>
+      <div id="pareto-mode-note" class="inline-note" hidden></div>
+      <div class="pareto-stage">
+        <div id="pareto-chart" class="pareto-chart"></div>
+        <div id="pareto-tooltip" class="pareto-tooltip" role="status" aria-live="polite" hidden></div>
+      </div>
+      <div id="pareto-legend" class="pareto-legend"></div>
+    </section>
+
+    <section id="diff-viewer" class="card section-card">
+      <div class="section-head">
+        <div>
+          <h2>Side-by-Side Transcript Diff Viewer</h2>
+          <p class="section-desc">Inspect per-clip token errors (EN words + CJK characters) and latency across models for the active category.</p>
+        </div>
+        <div class="segmented" role="group" aria-label="Diff view mode" id="diff-mode-switch">
+          <button type="button" class="seg-btn active" data-mode="pair">Compare 2</button>
+          <button type="button" class="seg-btn" data-mode="all">All Models</button>
+        </div>
+      </div>
+      <div class="diff-controls">
+        <label class="control-field control-clip">
+          <span>Prompt / Clip</span>
+          <select id="diff-clip-select"></select>
+        </label>
+        <label class="control-field" id="diff-model-a-wrap">
+          <span>Model A</span>
+          <select id="diff-model-a"></select>
+        </label>
+        <label class="control-field" id="diff-model-b-wrap">
+          <span>Model B</span>
+          <select id="diff-model-b"></select>
+        </label>
+      </div>
+      <div id="diff-reference" class="diff-reference"></div>
+      <div class="diff-legend" aria-label="Diff legend">
+        <span class="diff-chip diff-chip-eq">Match</span>
+        <span class="diff-chip diff-chip-sub">Substitution (ref → hyp)</span>
+        <span class="diff-chip diff-chip-ins">Insertion (+hyp)</span>
+        <span class="diff-chip diff-chip-del">Deletion (−ref)</span>
+      </div>
+      <div id="diff-grid" class="diff-grid"></div>
+    </section>
+
+    <section id="methodology" class="card section-card">
+      <div class="section-head">
+        <div>
+          <h2>Methodology &amp; How to Submit</h2>
+          <p class="section-desc">Designed to reflect real interactive voice-coding workflows rather than offline batch studio transcription.</p>
+        </div>
+      </div>
+      <div class="method-grid">
+        <article class="method-box">
+          <h3>Mixed Error Rate (MER%)</h3>
+          <p>Splits Chinese Han characters individually while keeping Latin/numeric technical tokens intact, after NFKC normalization and punctuation stripping. Prevents standard WER from under- or over-weighting unspaced Mandarin.</p>
+        </article>
+        <article class="method-box">
+          <h3>Code-Switch &amp; Tech-Term Accuracy</h3>
+          <p><strong>Code-Switch%</strong> verifies bilingual <code>en-zh</code> utterances keep both scripts rather than silently translating Mandarin into English. <strong>Tech-Term%</strong> scores case-insensitive recall on CLI commands, APIs, and homophones (<code>bye</code> vs <code>buy</code>).</p>
+        </article>
+        <article class="method-box">
+          <h3>Single-Stream <code>batch=1</code> Protocol</h3>
+          <p>Each <code>16 kHz</code> mono PCM16 clip is transcribed sequentially at <code>batch=1</code> across repeated runs after model warmup, reporting median (<code>p50</code>), tail (<code>p95</code>) wall latency, real-time speed factor (<code>RTFx</code>), and Peak VRAM.</p>
+        </article>
+        <article class="method-box method-submit">
+          <h3>Reproduce &amp; Submit Locally</h3>
+          <p>Run the open benchmark harness on your own GPU or CPU and validate before opening a PR or uploading:</p>
+          <pre class="code-block"><code>uv run python -m asr_bench --manifest recordings/manifest.jsonl --models models.yaml --out results/results.json
+uv run --no-project python scripts/publish_hf.py --dry-run --space-dir space --results-file results/results.json</code></pre>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Voice Coding Agent &amp; Wearable EN/ZH ASR Benchmark · Static HF Space (zero external CDN)</span>
+      <span>Code: Apache-2.0 · Prompts &amp; Audio: CC-BY-4.0</span>
+    </div>
+  </footer>
+</body>
+</html>
