@@ -25,4 +25,5 @@ __pycache__/
 .ruff_cache/
 .venv/
 *.log
+.*.lock
 .DS_Store
