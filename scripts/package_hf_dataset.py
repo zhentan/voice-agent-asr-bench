@@ -453,6 +453,8 @@ def build_dataset_card(
         f"Open bilingual (English & Mandarin Chinese) speech evaluation dataset targeting real-world "
         f"**voice coding agents**, **intra-sentence EN↔ZH code-switching**, **developer jargon & homophones**, "
         f"and **wearable / bone-conduction microphones**.\n\n"
+        f"- **Benchmark Code & Runner (GitHub):** https://github.com/zhentan/voice-agent-asr-bench\n"
+        f"- **Live Leaderboard (HF Space):** https://huggingface.co/spaces/zhen9436/voice-agent-asr-bench\n\n"
         f"## Dataset Statistics\n\n"
         f"{split_line}\n"
         f"- **Languages**: `en` ({langs['en']}), `zh` ({langs['zh']}), `en-zh` ({langs['en-zh']})\n"

@@ -161,8 +161,21 @@ class TestSpaceStaticBundle(unittest.TestCase):
         styles_css = (space_dir / "styles.css").read_text(encoding="utf-8")
         app_js = (space_dir / "app.js").read_text(encoding="utf-8")
 
-        for name, content in (("index.html", index_html), ("styles.css", styles_css)):
-            self.assertEqual(re.findall(r'https?://[^\s"\'<>)]+', content), [], f"External URL in {name}")
+        self.assertEqual(re.findall(r'https?://[^\s"\'<>)]+', styles_css), [], "External URL in styles.css")
+        self.assertEqual(
+            re.findall(r'<(?:script|link|img|iframe|audio|video|source)\b[^>]*\b(?:src|href)\s*=\s*["\']https?://', index_html, re.IGNORECASE),
+            [],
+            "External subresource URL in index.html",
+        )
+        allowed_links = {
+            "https://github.com/zhentan/voice-agent-asr-bench",
+            "https://github.com/zhentan/voice-agent-asr-bench.git",
+            "https://huggingface.co/datasets/zhen9436/voice-agent-asr-bench-dataset",
+        }
+        found_urls = set(re.findall(r'https?://[^\s"\'<>)]+', index_html))
+        self.assertTrue(found_urls.issubset(allowed_links), f"Unexpected external URL(s) in index.html: {found_urls - allowed_links}")
+        self.assertIn("https://github.com/zhentan/voice-agent-asr-bench", found_urls)
+        self.assertIn("https://huggingface.co/datasets/zhen9436/voice-agent-asr-bench-dataset", found_urls)
         for snippet in ("prefers-color-scheme: dark", 'data-theme="dark"', "max-width: 1380px", ".diff-skip-notice"):
             self.assertIn(snippet, styles_css)
         self.assertIn('id="theme-toggle"', index_html)

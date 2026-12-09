@@ -62,6 +62,9 @@ dataset_info:
 
 Open bilingual (English & Mandarin Chinese) speech evaluation dataset targeting real-world **voice coding agents**, **intra-sentence EN↔ZH code-switching**, **developer jargon & homophones**, and **wearable / bone-conduction microphones**.
 
+- **Benchmark Code & Runner (GitHub):** https://github.com/zhentan/voice-agent-asr-bench
+- **Live Leaderboard (HF Space):** https://huggingface.co/spaces/zhen9436/voice-agent-asr-bench
+
 ## Dataset Statistics
 
 - **Split**: `test` (60 clips, 360.14s total audio)

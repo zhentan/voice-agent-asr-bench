@@ -15,6 +15,9 @@ datasets:
 
 A static, zero-cold-start Hugging Face Space for comparing local speech-to-text models on real-world developer voice-coding prompts and wearable microphone recordings.
 
+- **Benchmark Code & Harness (GitHub):** https://github.com/zhentan/voice-agent-asr-bench
+- **Evaluation Dataset (CC-BY-4.0):** https://huggingface.co/datasets/zhen9436/voice-agent-asr-bench-dataset
+
 ## What This Leaderboard Measures
 
 - **Mixed Error Rate (`MER%`)**: Character-level error rate on CJK Han characters combined with word-level error rate on Latin/numeric tokens after NFKC normalization and punctuation stripping.
@@ -24,8 +27,10 @@ A static, zero-cold-start Hugging Face Space for comparing local speech-to-text 
 
 ## Local Preview & Submission
 
-1. Run the benchmark harness locally against your recorded `manifest.jsonl`:
+1. Clone the benchmark harness from GitHub and run it locally against the dataset or your recorded `manifest.jsonl`:
    ```bash
+   git clone https://github.com/zhentan/voice-agent-asr-bench.git
+   cd voice-agent-asr-bench
    uv run python -m asr_bench --manifest recordings/manifest.jsonl --models models.yaml --out results/results.json
    ```
 2. Preview this Space locally with zero dependencies:
@@ -36,7 +41,7 @@ A static, zero-cold-start Hugging Face Space for comparing local speech-to-text 
    ```bash
    uv run --no-project python scripts/publish_hf.py --dry-run --space-dir space --results-file results/results.json
    ```
-4. Submit new model runs by opening a pull request with updated `results/results.json` and `space/data/results.json` conforming to `SCHEMA.md`.
+4. Submit new model runs by opening a pull request on [GitHub](https://github.com/zhentan/voice-agent-asr-bench) with updated `results/results.json` and `space/data/results.json` conforming to `SCHEMA.md`.
 
 ## License
 
