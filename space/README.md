@@ -2,11 +2,13 @@
 title: Voice Coding Agent & Wearable EN/ZH ASR Leaderboard
 emoji: 🎙️
 colorFrom: indigo
-colorTo: teal
+colorTo: blue
 sdk: static
 app_file: index.html
 pinned: false
 license: apache-2.0
+datasets:
+  - zhen9436/voice-agent-asr-bench-dataset
 ---
 
 # Voice Coding Agent & Wearable EN/ZH ASR Leaderboard
