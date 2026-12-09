@@ -11,7 +11,8 @@ tags:
   - voice-agent
   - bilingual
   - developer-speech
-pretty_name: Voice Coding Agent & Wearable EN/ZH ASR Benchmark (voice-agent-asr-bench-v0.1)
+  - synthetic-speech
+pretty_name: "Voice Coding Agent & Wearable EN/ZH ASR Benchmark (voice-agent-asr-bench-v0.1)"
 configs:
   - config_name: default
     data_files:
@@ -54,35 +55,33 @@ dataset_info:
   splits:
     - name: test
       num_examples: 60
-      num_bytes: 0
+      num_bytes: 10579378
 ---
 
 # voice-agent-asr-bench-v0.1
 
 Open bilingual (English & Mandarin Chinese) speech evaluation dataset targeting real-world **voice coding agents**, **intra-sentence EN↔ZH code-switching**, **developer jargon & homophones**, and **wearable / bone-conduction microphones**.
 
-> Template card generated from `prompts/v0.1.jsonl`. Run `uv run --with pyarrow python scripts/package_hf_dataset.py --input recordings/v0.1 --output dataset` after recording to populate `data/test-00000-of-00001.parquet` and refresh duration/byte statistics. (`--format jsonl` produces a non-audio `metadata_only.jsonl` export instead.)
-
 ## Dataset Statistics
 
-- **Split**: `test` (60 scripted clips, 0.00s packaged audio in template)
+- **Split**: `test` (60 clips, 360.14s total audio)
 - **Languages**: `en` (24), `zh` (20), `en-zh` (16)
 - **Audio Format**: `16 kHz` mono PCM16 (`s16le`) WAV freshly re-encoded (zero metadata chunks) in Hugging Face `Audio` Parquet shard (`data/test-00000-of-00001.parquet`)
-- **Microphones**: `openrayneo.channel1` (wearable / bone-conduction default)
-- **Anonymous Speakers**: 1 (clipped takes: 0)
+- **Microphones**: `synthetic-tts:kokoro-82m`, `synthetic-tts:qwen3-tts-1.7b-customvoice`
+- **Anonymous Speakers**: 11 (clipped takes: 0)
 
 | Category | Clips | Total Duration (s) |
 | --- | ---: | ---: |
-| `en_code` | 12 | 0.00 |
-| `zh_code` | 12 | 0.00 |
-| `code_switch` | 12 | 0.00 |
-| `short_commands` | 12 | 0.00 |
-| `multi_sentence_pauses` | 12 | 0.00 |
+| `en_code` | 12 | 70.44 |
+| `zh_code` | 12 | 58.95 |
+| `code_switch` | 12 | 81.94 |
+| `short_commands` | 12 | 15.59 |
+| `multi_sentence_pauses` | 12 | 133.23 |
 
 ## Microphone & Recording Methodology
 
 1. Clips are scripted from `prompts/v0.1.jsonl` across 5 balanced buckets (`en_code`, `zh_code`, `code_switch`, `short_commands`, `multi_sentence_pauses`).
-2. Recordings are captured via Linux PipeWire (`scripts/record_eval_set.py`, defaulting to `openrayneo.channel1` or `default`) at `16 kHz` mono `s16le`.
+2. Audio is synthesized via Apache-2.0 multi-speaker TTS (`scripts/generate_tts_eval_set.py`: `hexgrad/Kokoro-82M` + `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`) at `16 kHz` mono `s16le` with zero human voiceprints.
 3. Every clip undergoes automated validation for duration bounds, RMS floor, clipping (`peak >= 0.99`), clean references (no inline `<pause>` tags), fresh clean PCM16 WAV re-encoding with measured stats, and zero PII/host-path/secret leakage before export.
 
 ## Privacy & Licensing

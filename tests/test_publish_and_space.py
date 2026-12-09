@@ -79,20 +79,26 @@ def _write_parquet_shard(path: Path, wav_bytes: bytes, audio_path: str = "c1.wav
 class TestSampleFixtures(unittest.TestCase):
     def test_sample_and_space_results_conform_to_schema(self) -> None:
         sample_path = REPO_ROOT / "results" / "sample_results.json"
+        results_path = REPO_ROOT / "results" / "results.json"
         space_path = REPO_ROOT / "space" / "data" / "results.json"
         self.assertTrue(sample_path.is_file() and space_path.is_file())
         sample_raw = sample_path.read_text(encoding="utf-8")
-        self.assertEqual(sample_raw, space_path.read_text(encoding="utf-8"))
+        space_raw = space_path.read_text(encoding="utf-8")
+        expected_space = results_path.read_text(encoding="utf-8") if results_path.is_file() else sample_raw
+        self.assertEqual(space_raw, expected_space)
 
-        data = json.loads(sample_raw)
-        self.assertEqual(publish_hf.validate_results_schema(data), [])
-        self.assertEqual(publish_hf.check_privacy_decoded(data), [])
-        self.assertEqual(data["schema_version"], "1.0")
-        self.assertEqual(data["dataset"]["name"], "sample-fixture-v0.1")
-        self.assertGreaterEqual(len(data["models"]), 3)
-        self.assertEqual(publish_hf.scan_text_for_secrets(sample_raw, "sample_results.json"), [])
-        self.assertTrue(any(m["peak_vram_mib"] is None for m in data["models"]))
-        self.assertTrue(any(c["code_switch_retention_pct"] is None for m in data["models"] for c in m["by_category"].values()))
+        for label, raw in (("sample_results.json", sample_raw), ("space/data/results.json", space_raw)):
+            data = json.loads(raw)
+            self.assertEqual(publish_hf.validate_results_schema(data), [])
+            self.assertEqual(publish_hf.check_privacy_decoded(data), [])
+            self.assertEqual(data["schema_version"], "1.0")
+            self.assertGreaterEqual(len(data["models"]), 3)
+            self.assertEqual(publish_hf.scan_text_for_secrets(raw, label), [])
+
+        sample_data = json.loads(sample_raw)
+        self.assertEqual(sample_data["dataset"]["name"], "sample-fixture-v0.1")
+        self.assertTrue(any(m["peak_vram_mib"] is None for m in sample_data["models"]))
+        self.assertTrue(any(c["code_switch_retention_pct"] is None for m in sample_data["models"] for c in m["by_category"].values()))
 
     def test_schema_accepts_blind_null_metrics_and_optional_category_rtfx(self) -> None:
         data = json.loads((REPO_ROOT / "results" / "sample_results.json").read_text(encoding="utf-8"))
@@ -500,7 +506,11 @@ class TestPublishHfCliAndGates(unittest.TestCase):
             self.assertTrue(any("matched no Parquet shards" in e for e in publish_hf.validate_dataset_staging(ds2, "org/ds").errors))
             (ds2 / "data" / "test-metadata.jsonl").write_text('{"id":"c1"}\n', encoding="utf-8")
             self.assertTrue(any("metadata-only JSONL" in e for e in publish_hf.validate_dataset_staging(ds2, "org/ds").errors))
-            self.assertTrue(any("matched no Parquet shards" in e for e in publish_hf.validate_dataset_staging(REPO_ROOT / "dataset", "org/ds").errors))
+            repo_ds = REPO_ROOT / "dataset"
+            if list((repo_ds / "data").glob("*.parquet")):
+                self.assertEqual(publish_hf.validate_dataset_staging(repo_ds, "org/ds").errors, [])
+            else:
+                self.assertTrue(any("matched no Parquet shards" in e for e in publish_hf.validate_dataset_staging(repo_ds, "org/ds").errors))
 
     def test_private_push_aborts_if_public_and_overrides_block_leaks(self) -> None:
         for repo_is_private, expected_rc, expected_uploads in ((False, 2, 0), (True, 0, 1)):

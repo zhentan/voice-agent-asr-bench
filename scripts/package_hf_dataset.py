@@ -433,13 +433,21 @@ def build_dataset_card(
         split_line = f"- **Split**: `test` ({num_examples} clips, {total_audio_s:.2f}s total audio)"
         format_line = f"- **Audio Format**: `16 kHz` mono PCM16 (`s16le`) WAV freshly re-encoded (zero metadata chunks) in Hugging Face `Audio` Parquet shard (`{PARQUET_SHARD_REL}`)"
 
+    all_synthetic = bool(mics) and all(m.startswith("synthetic-tts:") for m in mics)
+    synth_tag = "  - synthetic-speech\n" if all_synthetic else ""
+    capture_line = (
+        "2. Audio is synthesized via Apache-2.0 multi-speaker TTS (`scripts/generate_tts_eval_set.py`: "
+        "`hexgrad/Kokoro-82M` + `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`) at `16 kHz` mono `s16le` with zero human voiceprints."
+        if all_synthetic
+        else "2. Recordings are captured via Linux PipeWire (`scripts/record_eval_set.py`, defaulting to `openrayneo.channel1` or `default`) at `16 kHz` mono `s16le`."
+    )
     pretty_name_yaml = (
         json.dumps(f"Voice Coding Agent & Wearable EN/ZH ASR Benchmark ({dataset_name}){pretty_suffix}", ensure_ascii=False)
         .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\x85")
     )
     return (
         f"---\nlicense: cc-by-4.0\nlanguage:\n  - en\n  - zh\ntask_categories:\n  - automatic-speech-recognition\n"
-        f"tags:\n  - asr\n  - code-switching\n  - voice-agent\n  - bilingual\n  - developer-speech\n{extra_tags}"
+        f"tags:\n  - asr\n  - code-switching\n  - voice-agent\n  - bilingual\n  - developer-speech\n{synth_tag}{extra_tags}"
         f"pretty_name: {pretty_name_yaml}\n{split_yaml}---\n\n"
         f"# {dataset_name}\n\n{notice}"
         f"Open bilingual (English & Mandarin Chinese) speech evaluation dataset targeting real-world "
@@ -454,7 +462,7 @@ def build_dataset_card(
         f"| Category | Clips | Total Duration (s) |\n| --- | ---: | ---: |\n{bucket_rows}\n\n"
         f"## Microphone & Recording Methodology\n\n"
         f"1. Clips are scripted from `prompts/v0.1.jsonl` across 5 balanced buckets (`en_code`, `zh_code`, `code_switch`, `short_commands`, `multi_sentence_pauses`).\n"
-        f"2. Recordings are captured via Linux PipeWire (`scripts/record_eval_set.py`, defaulting to `openrayneo.channel1` or `default`) at `16 kHz` mono `s16le`.\n"
+        f"{capture_line}\n"
         f"3. Every clip undergoes automated validation for duration bounds, RMS floor, clipping (`peak >= 0.99`), clean references (no inline `<pause>` tags), fresh clean PCM16 WAV re-encoding with measured stats, and zero PII/host-path/secret leakage before export.\n\n"
         f"## Privacy & Licensing\n\n"
         f"- **License**: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/).\n"

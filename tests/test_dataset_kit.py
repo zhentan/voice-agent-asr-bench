@@ -535,5 +535,28 @@ class TestPackageHfDataset(unittest.TestCase):
             self.assertNotIn("data/test-*", readme_text); self.assertIn("num_examples: 3", readme_text)
 
 
+class TestGenerateTtsEvalSet(unittest.TestCase):
+    def test_hybrid_voice_assignment_and_pause_split_and_synthetic_card(self) -> None:
+        from scripts import generate_tts_eval_set as gen
+        prompts = rec.load_prompts(REPO_ROOT / "prompts" / "v0.1.jsonl")
+        assignments = [gen.assign_voice(p, i, mode="hybrid") for i, p in enumerate(prompts)]
+        engines = {a.engine for a in assignments}
+        speakers = {a.speaker_id for a in assignments}
+        self.assertEqual(engines, {"kokoro", "qwen3-tts"})
+        self.assertGreaterEqual(len(speakers), 6)
+        for p, a in zip(prompts, assignments):
+            if p["language"] == "en-zh":
+                self.assertEqual(a.engine, "qwen3-tts")
+        self.assertEqual(len(gen.split_pause_sentences("First check out. Then bisect commits.")), 2)
+        self.assertEqual(len(gen.split_pause_sentences("先检查音频增益。如果没有问题再继续。")), 2)
+        card = pkg.build_dataset_card(
+            [{"id": "c1", "category": "en_code", "language": "en", "duration_s": 2.0,
+              "mic": "synthetic-tts:kokoro-82m", "speaker_id": "kokoro_af_heart", "clipped": False, "_num_bytes": 64000}],
+            dataset_name="voice-agent-asr-bench-v0.1",
+        )
+        self.assertIn("synthetic-speech", card)
+        self.assertIn("zero human voiceprints", card)
+
+
 if __name__ == "__main__":
     unittest.main()

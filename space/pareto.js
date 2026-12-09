@@ -110,6 +110,73 @@
     legendEl.appendChild(vramItem);
   }
 
+  function rectsOverlap(a, b) {
+    return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+  }
+
+  function placeLabels(pointMeta, bounds) {
+    const placed = [];
+    const labelH = 15;
+    const bubbleBoxes = pointMeta.map((m) => ({
+      x1: m.cx - m.r - 3,
+      y1: m.cy - m.r - 3,
+      x2: m.cx + m.r + 3,
+      y2: m.cy + m.r + 3,
+    }));
+
+    return pointMeta.map((m, idx) => {
+      const w = Math.max(42, m.labelText.length * 6.3 + 8);
+      const nearRight = m.cx > bounds.x1 + (bounds.x2 - bounds.x1) * 0.68;
+      const base = nearRight
+        ? [
+            { x: m.cx - m.r - 7, y: m.cy + 4, anchor: "end", cost: 0 },
+            { x: m.cx - m.r - 7, y: m.cy - m.r - 8, anchor: "end", cost: 1 },
+            { x: m.cx - m.r - 7, y: m.cy + m.r + 15, anchor: "end", cost: 2 },
+            { x: m.cx, y: m.cy - m.r - 9, anchor: "middle", cost: 3 },
+            { x: m.cx, y: m.cy + m.r + 16, anchor: "middle", cost: 4 },
+            { x: m.cx + m.r + 7, y: m.cy + 4, anchor: "start", cost: 5 },
+          ]
+        : [
+            { x: m.cx + m.r + 7, y: m.cy + 4, anchor: "start", cost: 0 },
+            { x: m.cx, y: m.cy - m.r - 9, anchor: "middle", cost: 1 },
+            { x: m.cx, y: m.cy + m.r + 16, anchor: "middle", cost: 2 },
+            { x: m.cx - m.r - 7, y: m.cy + 4, anchor: "end", cost: 3 },
+            { x: m.cx + m.r + 7, y: m.cy - m.r - 8, anchor: "start", cost: 4 },
+            { x: m.cx + m.r + 7, y: m.cy + m.r + 15, anchor: "start", cost: 5 },
+            { x: m.cx - m.r - 7, y: m.cy - m.r - 8, anchor: "end", cost: 6 },
+            { x: m.cx - m.r - 7, y: m.cy + m.r + 15, anchor: "end", cost: 7 },
+          ];
+      const nudged = [];
+      for (const dy of [-24, 24, -42, 42, -60, 60]) {
+        const anchor = nearRight ? "end" : "start";
+        const lx = nearRight ? m.cx - m.r - 9 : m.cx + m.r + 9;
+        nudged.push({ x: lx, y: m.cy + dy, anchor, cost: 10 + Math.abs(dy) * 0.1 });
+      }
+
+      let best = null;
+      for (const cand of [...base, ...nudged]) {
+        const x1 = cand.anchor === "end" ? cand.x - w : cand.anchor === "middle" ? cand.x - w / 2 : cand.x;
+        const x2 = x1 + w;
+        const y1 = cand.y - labelH + 3;
+        const y2 = cand.y + 3;
+        const box = { x1, y1, x2, y2 };
+        let penalty = cand.cost;
+        if (x1 < bounds.x1 || x2 > bounds.x2 || y1 < bounds.y1 || y2 > bounds.y2) penalty += 1000;
+        for (const prev of placed) {
+          if (rectsOverlap(box, prev)) penalty += 500;
+        }
+        for (let b = 0; b < bubbleBoxes.length; b += 1) {
+          if (b !== idx && rectsOverlap(box, bubbleBoxes[b])) penalty += 200;
+        }
+        if (!best || penalty < best.penalty) {
+          best = { ...cand, box, penalty };
+        }
+      }
+      placed.push(best.box);
+      return best;
+    });
+  }
+
   function renderParetoChart(state, els) {
     const vb = window.VoiceBench;
     vb.clearNode(els.chartHost);
@@ -222,14 +289,18 @@
       }));
     }
 
-    for (const pt of points) {
-      const cx = sx(pt.x);
-      const cy = sy(pt.y);
-      const r = radiusForVram(pt.vram, maxVram);
-      const color = ENGINE_COLORS[pt.model.engine] || "var(--accent)";
-      const vramMissing = !Number.isFinite(pt.vram);
+    const pointMeta = points.map((pt) => ({
+      pt,
+      cx: sx(pt.x),
+      cy: sy(pt.y),
+      r: radiusForVram(pt.vram, maxVram),
+      color: ENGINE_COLORS[pt.model.engine] || "var(--accent)",
+      vramMissing: !Number.isFinite(pt.vram),
+      labelText: vb.strOr(pt.model.display_name, vb.strOr(pt.model.model_id)),
+    }));
 
-      const labelText = vb.strOr(pt.model.display_name, vb.strOr(pt.model.model_id));
+    for (const meta of pointMeta) {
+      const { pt, cx, cy, r, color, vramMissing, labelText } = meta;
       const g = svgEl("g", {
         class: "pareto-point",
         tabindex: "0",
@@ -257,18 +328,6 @@
         "stroke-dasharray": vramMissing ? "3 2" : null,
       }));
 
-      const anchorRight = cx > pad.left + plotW * 0.72;
-      const labelX = anchorRight ? cx - r - 6 : cx + r + 6;
-      svg.appendChild(svgEl("text", {
-        x: labelX,
-        y: cy + 4,
-        "text-anchor": anchorRight ? "end" : "start",
-        fill: "var(--text)",
-        "font-size": 11,
-        "font-weight": pt.isPareto ? 700 : 500,
-        "pointer-events": "none",
-      }, labelText));
-
       const show = () => renderTooltip(els.tooltip, pt, effectiveY);
       const hide = () => { els.tooltip.hidden = true; };
       g.addEventListener("mouseenter", show);
@@ -278,6 +337,39 @@
       g.addEventListener("click", show);
 
       svg.appendChild(g);
+    }
+
+    const placements = placeLabels(pointMeta, {
+      x1: pad.left + 2,
+      y1: pad.top + 2,
+      x2: width - 6,
+      y2: pad.top + plotH - 2,
+    });
+    for (let i = 0; i < pointMeta.length; i += 1) {
+      const { pt, cx, cy, labelText } = pointMeta[i];
+      const pl = placements[i];
+      if (Math.abs(pl.y - (cy + 4)) > 14) {
+        svg.appendChild(svgEl("line", {
+          x1: cx,
+          y1: cy,
+          x2: pl.x,
+          y2: pl.y - 3,
+          stroke: "var(--text-subtle)",
+          "stroke-width": 1,
+          "stroke-dasharray": "2 2",
+          opacity: 0.45,
+          "pointer-events": "none",
+        }));
+      }
+      svg.appendChild(svgEl("text", {
+        x: pl.x,
+        y: pl.y,
+        "text-anchor": pl.anchor,
+        fill: "var(--text)",
+        "font-size": 11,
+        "font-weight": pt.isPareto ? 700 : 500,
+        "pointer-events": "none",
+      }, labelText));
     }
 
     els.chartHost.appendChild(svg);
