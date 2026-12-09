@@ -53,15 +53,28 @@ uv run --no-project --with PyYAML --with onnx-asr --with onnxruntime-gpu \
   --sync-space space/data/results.json
 ```
 
-## 3. Publishing Updated Results to Hugging Face Space
+## 3. Automated GitHub Actions (Space Sync + Weekly Model Radar)
 
-Always run dry-run first to inspect the privacy & schema gate before pushing:
+Two GitHub Actions workflows automate discovery and publishing without needing a cloud GPU:
+
+1. **Auto-sync HF Space on push (`.github/workflows/sync-hf-space.yml`):**
+   - Runs unit tests, JS syntax checks, `results.json` ↔ `space/data/results.json` parity, and `scripts/publish_hf.py --dry-run` on every PR and push to `main`.
+   - On `push` to `main` (or manual `workflow_dispatch`), automatically pushes `space/` to `https://huggingface.co/spaces/zhen9436/voice-agent-asr-bench` when the `HF_TOKEN` repository secret is configured.
+   - **One-time setup:** create a fine-grained Hugging Face token with **Write** permission scoped only to `zhen9436/voice-agent-asr-bench`, then save it as `HF_TOKEN` in GitHub **Settings → Secrets and variables → Actions**.
+2. **Weekly ASR Release Radar (`.github/workflows/asr-release-radar.yml`):**
+   - Runs every Monday at `16:00 UTC` (or manually via `workflow_dispatch`) using `scripts/asr_release_radar.py`.
+   - Scans Hugging Face Hub for (a) tracked models in `models.yaml` updated since `evaluated_at` in `results/results.json`, and (b) newly released or trending EN/ZH open ASR models with 24 GiB VRAM fit estimates.
+   - Opens or updates a single `model-radar` GitHub Issue (deduplicated by `radar-fingerprint`). Mute unwanted repos by adding `owner/repo` lines to `.github/radar-ignore.txt`.
+
+### Manual Publishing Fallback
+
+Always run dry-run first to inspect the privacy & schema gate before pushing manually:
 
 ```bash
-uv run --no-project python scripts/publish_hf.py --space-dir space --results-file results/results.json
+uv run --no-project --with PyYAML python scripts/publish_hf.py --space-dir space --results-file results/results.json
 # Once verified and authenticated via `hf auth login`:
-uv run --no-project --with huggingface_hub python scripts/publish_hf.py \
-  --space-dir space --results-file results/results.json --space-repo <org>/voice-agent-asr-bench --push
+uv run --no-project --with huggingface_hub --with PyYAML python scripts/publish_hf.py \
+  --space-dir space --results-file results/results.json --space-repo zhen9436/voice-agent-asr-bench --push
 ```
 
 ## 4. Automated Weekly Updates (`systemd --user` Timer)

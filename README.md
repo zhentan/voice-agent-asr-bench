@@ -46,6 +46,8 @@ uv run --no-project python -m http.server 7860 --directory space
 - `scripts/update_benchmark.py` — Incremental updater merging newly benchmarked models into `results/results.json`.
 - `space/` — Static Hugging Face Space leaderboard (sortable table, Pareto scatter plot, category filters, token diff viewer).
 - `scripts/publish_hf.py` — Dry-run-by-default uploader for Hugging Face Dataset + Space (`--push` required to upload).
+- `scripts/asr_release_radar.py` — Weekly Hugging Face Hub scanner detecting tracked weight updates and new EN/ZH ASR releases.
+- `.github/workflows/` — Automated HF Space sync on `main` push (`sync-hf-space.yml`) and weekly ASR Release Radar issue generator (`asr-release-radar.yml`).
 - `SCHEMA.md` — Canonical JSON/JSONL schema shared across all tools.
 
 ## License

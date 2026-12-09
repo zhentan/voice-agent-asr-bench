@@ -1,0 +1,131 @@
+name: Weekly ASR Release Radar
+
+on:
+  schedule:
+    # Every Monday at 16:00 UTC (08:00/09:00 US Pacific)
+    - cron: "0 16 * * 1"
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Lookback window in days for new/updated HF models"
+        required: false
+        default: "14"
+        type: string
+      dry_run:
+        description: "Preview report in Job Summary without opening or updating an Issue"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: asr-release-radar
+  cancel-in-progress: false
+
+jobs:
+  scan-hf-hub:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Scan Hugging Face Hub for ASR updates
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          LOOKBACK_DAYS: ${{ inputs.lookback_days || '14' }}
+        run: |
+          uv run --no-project --with PyYAML python scripts/asr_release_radar.py \
+            --models-config models.yaml \
+            --results results/results.json \
+            --ignore .github/radar-ignore.txt \
+            --lookback-days "${LOOKBACK_DAYS}" \
+            --out-md "${RUNNER_TEMP}/radar.md" \
+            --out-json "${RUNNER_TEMP}/radar.json"
+          cat "${RUNNER_TEMP}/radar.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Open or update model-radar GitHub Issue
+        if: ${{ inputs.dry_run != true }}
+        uses: actions/github-script@v7
+        env:
+          RADAR_MD: ${{ runner.temp }}/radar.md
+          RADAR_JSON: ${{ runner.temp }}/radar.json
+        with:
+          script: |
+            const fs = require("fs");
+            const report = JSON.parse(fs.readFileSync(process.env.RADAR_JSON, "utf8"));
+            const markdown = fs.readFileSync(process.env.RADAR_MD, "utf8");
+
+            if (!report.has_updates) {
+              core.info("No tracked weight updates or new candidate models found; skipping issue.");
+              return;
+            }
+
+            const labelName = "model-radar";
+            try {
+              await github.rest.issues.getLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: labelName,
+              });
+            } catch (err) {
+              if (err.status === 404) {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: labelName,
+                  color: "4f46e5",
+                  description: "Automated weekly Hugging Face ASR release radar",
+                });
+              } else {
+                throw err;
+              }
+            }
+
+            const dateStr = report.generated_at.slice(0, 10);
+            const title = `Weekly ASR Release Radar (${dateStr})`;
+            const marker = `<!-- radar-fingerprint: ${report.fingerprint} -->`;
+
+            const openIssues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              labels: labelName,
+              per_page: 5,
+            });
+
+            if (openIssues.data.length > 0) {
+              const existing = openIssues.data[0];
+              if ((existing.body || "").includes(marker)) {
+                core.info(`Open radar issue #${existing.number} already matches fingerprint ${report.fingerprint}; no update needed.`);
+                return;
+              }
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                title,
+                body: markdown,
+              });
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Updated radar on **${dateStr}**: ${report.updated_tracked.length} tracked model update(s), ${report.candidates.length} candidate model(s) (fingerprint \`${report.fingerprint}\`).`,
+              });
+              core.info(`Updated existing radar issue #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body: markdown,
+                labels: [labelName],
+              });
+              core.info(`Created radar issue #${created.data.number}.`);
+            }

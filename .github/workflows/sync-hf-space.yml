@@ -1,0 +1,99 @@
+name: Sync HF Space
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "space/**"
+      - "results/results.json"
+      - "scripts/publish_hf.py"
+      - "scripts/publish_gates.py"
+      - "scripts/asr_release_radar.py"
+      - "tests/**"
+      - ".github/workflows/sync-hf-space.yml"
+  push:
+    branches: [main]
+    paths:
+      - "space/**"
+      - "results/results.json"
+      - "scripts/publish_hf.py"
+      - "scripts/publish_gates.py"
+      - ".github/workflows/sync-hf-space.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-hf-space
+  cancel-in-progress: false
+
+jobs:
+  validate-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run unit tests (full & stdlib-only)
+        run: |
+          uv run --no-project --with PyYAML --with pyarrow python -m unittest discover -s tests
+          uv run --no-project python -m unittest discover -s tests
+
+      - name: Check Space JS syntax
+        run: node --check space/diff.js space/pareto.js space/app.js
+
+      - name: Verify results.json and space/data/results.json match
+        run: |
+          uv run --no-project python -c '
+          import json, pathlib, sys
+          a = json.loads(pathlib.Path("results/results.json").read_text(encoding="utf-8"))
+          b = json.loads(pathlib.Path("space/data/results.json").read_text(encoding="utf-8"))
+          if a != b:
+              sys.exit("ERROR: results/results.json and space/data/results.json differ. Run update_benchmark.py with --sync-space space/data/results.json.")
+          print("OK: results/results.json matches space/data/results.json")
+          '
+
+      - name: Run pre-flight privacy & schema gate (dry-run)
+        run: |
+          uv run --no-project --with PyYAML python scripts/publish_hf.py \
+            --space-dir space \
+            --space-repo "zhen9436/voice-agent-asr-bench" \
+            --dry-run
+
+      - name: Push static Space to Hugging Face Hub
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          if [ -z "${HF_TOKEN}" ]; then
+            echo "::warning::HF_TOKEN repository secret is not configured; skipping Hugging Face Space push."
+            {
+              echo "### Hugging Face Space Sync Skipped"
+              echo ""
+              echo "Pre-flight validation passed, but the \`HF_TOKEN\` repository secret is not set."
+              echo "Add a fine-grained Hugging Face write token scoped to \`zhen9436/voice-agent-asr-bench\` under **Settings → Secrets and variables → Actions → New repository secret** (\`HF_TOKEN\`), then re-run this workflow."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          uv run --no-project --with huggingface_hub --with PyYAML python scripts/publish_hf.py \
+            --space-dir space \
+            --space-repo "zhen9436/voice-agent-asr-bench" \
+            --commit-message "Sync Space from zhentan/voice-agent-asr-bench@${SHORT_SHA:0:7}" \
+            --push
+
+          {
+            echo "### Hugging Face Space Synced"
+            echo ""
+            echo "Published \`space/\` from \`${SHORT_SHA:0:7}\` to https://huggingface.co/spaces/zhen9436/voice-agent-asr-bench"
+          } >> "${GITHUB_STEP_SUMMARY}"

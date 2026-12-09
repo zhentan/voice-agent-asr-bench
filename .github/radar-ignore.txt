@@ -1,0 +1,3 @@
+# Repos listed here (one Hugging Face owner/repo per line, case-insensitive)
+# are permanently muted from Weekly ASR Release Radar issues.
+# Lines starting with '#' are comments.
